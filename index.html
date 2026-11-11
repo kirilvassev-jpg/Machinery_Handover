@@ -318,6 +318,8 @@
   .hist-table td { font-size: 13.5px; padding: 9px 12px; }
   .hist-table th { padding: 10px 12px; }
   .hist-note { font-size: 12.5px; color: #475569; margin-top: 8px; }
+  .table-header-right { display: flex; align-items: center; gap: 10px; }
+  @media (max-width: 768px) { .tbl-export-btn { background: #fff !important; color: #0369a1 !important; border-color: #7dd3fc !important; } }
   .zach-note { margin-top: 10px; padding: 8px 10px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; color: #7c2d12; font-size: 13.5px; white-space: pre-line; }
   .hist-table { min-width: 960px; }
   .hist-z { max-width: 220px; white-space: pre-line; }
@@ -491,7 +493,10 @@
   <div class="table-wrap">
     <div class="table-header">
       <h3>Списък на механизацията</h3>
-      <span class="table-count" id="table-count"></span>
+      <div class="table-header-right">
+        <span class="table-count" id="table-count"></span>
+        <button type="button" class="hdr-btn admin-only tbl-export-btn" onclick="exportTableExcel()">⬇ Excel</button>
+      </div>
     </div>
     <div id="table-container"><div class="loading"><span class="spinner"></span>Зареждане...</div></div>
   </div>
@@ -1628,6 +1633,36 @@ function setSort(key) {
   renderTable();
 }
 
+let lastTableData = [];
+
+// Експорт на показаните в таблицата машини (само админи).
+// Първите 4 колони са във формата на „Импорт машини“; „Цена“ трябва да е ПРЕДИ „Цена при зачисляване“.
+function exportTableExcel() {
+  if (currentRole !== 'admin') return;
+  const rows = lastTableData || [];
+  if (!rows.length) { showToast('Няма машини за експорт при текущите филтри.', true); return; }
+  const data = [['Код WS', 'Наименование', 'Категория', 'Цена', 'Инв./ДН №', 'Статус', 'Цена при зачисляване', 'Направление', 'Приел', 'Местонахождение', 'Зачислена']];
+  rows.forEach(m => {
+    const it = spMap[m.kod];
+    const pz = it ? parseFloat(f(it, 'cena')) : NaN;
+    data.push([
+      String(m.kod), m.ime, m.kat, Number(m.cena) || 0, getMachineDN(m),
+      it ? 'Заета' : 'Свободна', isNaN(pz) ? '' : pz,
+      it ? (f(it, 'dir') || '') : '', it ? (f(it, 'priel') || '') : '',
+      it ? (f(it, 'mesto') || '') : '', it ? formatDate(f(it, 'dz')) : ''
+    ]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  ws['!cols'] = [{wch:11},{wch:44},{wch:22},{wch:10},{wch:12},{wch:10},{wch:14},{wch:30},{wch:22},{wch:22},{wch:14}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Машини');
+  const d = new Date();
+  const ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const st = document.getElementById('filter-status').value;
+  XLSX.writeFile(wb, 'Машини_' + (st === 'busy' ? 'заети_' : st === 'free' ? 'свободни_' : '') + ds + '.xlsx');
+  showToast('Експортирани ' + rows.length + ' машини.');
+}
+
 function setStatusFilter(v) {
   document.getElementById('filter-status').value = v;
   renderTable();
@@ -1668,6 +1703,7 @@ function renderTable() {
     if (sk === 'dz') { if (!va && vb) return 1; if (va && !vb) return -1; }
     return String(va).localeCompare(String(vb), 'bg', { numeric: true }) * sd;
   });
+  lastTableData = data;
 
   document.getElementById('table-count').textContent = data.length + ' от ' + MACHINES.length + ' машини';
 
