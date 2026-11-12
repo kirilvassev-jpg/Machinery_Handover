@@ -321,7 +321,7 @@
   .table-header-right { display: flex; align-items: center; gap: 10px; }
   @media (max-width: 768px) { .tbl-export-btn { background: #fff !important; color: #0369a1 !important; border-color: #7dd3fc !important; } }
   .zach-note { margin-top: 10px; padding: 8px 10px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; color: #7c2d12; font-size: 13.5px; white-space: pre-line; }
-  .hist-table { min-width: 960px; }
+  .hist-table { min-width: 1040px; }
   .hist-z { max-width: 220px; white-space: pre-line; }
 
   /* ===== ТЕЛЕФОН (под 768px) ===== */
@@ -800,6 +800,11 @@
           <span>Категорията се взема директно от файла</span>
         </div>
         <div class="preview-table-wrap" id="import-preview-table-wrap" style="margin-top:10px;"></div>
+        <div id="import-validfrom-section" style="margin-top:14px;padding:12px 14px;background:#EFF6FF;border-radius:8px;border:1.5px solid #93C5FD;">
+          <label for="import-valid-from" style="display:block;font-size:13px;font-weight:700;color:#1e3a8a;margin-bottom:6px;">Новите цени важат от: *</label>
+          <select id="import-valid-from" style="width:100%;max-width:320px;"></select>
+          <span style="display:block;font-size:11.5px;color:#1e3a8a;margin-top:6px;">От избрания месец нататък всички машини, вкл. тези на обекти, се таксуват по цените от файла. Предходните месеци остават по старите цени. Изберете „Без промяна на цените“, ако само добавяте машини или поправяте имена и категории.</span>
+        </div>
         <div id="import-replace-section" style="margin-top:14px;padding:12px 14px;background:#FEF3C7;border-radius:8px;border:1.5px solid #F59E0B;">
           <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer;">
             <input type="checkbox" id="import-replace-all" style="margin-top:3px;flex-shrink:0;width:16px;height:16px;accent-color:#dc2626;">
@@ -947,6 +952,7 @@ async function loginWithMicrosoft() {
     document.getElementById('login-overlay').style.display = 'none';
     applyRoleUI();
     await loadMachinesCatalog();
+    await loadPriceHistory();
     loadFromSharePoint();
   } catch (err) {
     if (err.errorCode !== 'user_cancelled') {
@@ -1821,13 +1827,15 @@ function openHistory(kod) {
     .filter(it => String(f(it, 'kod')) === String(kod) && f(it, 'dz'))
     .sort((a, b) => new Date(f(b, 'dz')) - new Date(f(a, 'dz')));
   const today = new Date().toISOString().split('T')[0];
-  let totalDays = 0;
+  let totalDays = 0, totalSuma = 0;
   let rows = '';
   items.forEach(it => {
     const n = getZabelezhki(it);
     const end = getOtchDate(it);
-    const days = calcBillingDays(f(it, 'dz'), end || today);
+    const br = calcBillingBreakdown(kod, f(it, 'dz'), end || today, parseFloat(f(it, 'cena')) || 0);
+    const days = br.days;
     totalDays += days;
+    totalSuma += br.suma;
     rows += '<tr>' +
       '<td>' + escapeHtml(formatDate(f(it, 'dz'))) + '</td>' +
       '<td>' + (end ? escapeHtml(formatDate(end)) : '<span class="st"><span class="st-dot busy"></span>при ползвател</span>') + '</td>' +
@@ -1837,19 +1845,20 @@ function openHistory(kod) {
       '<td>' + escapeHtml(f(it, 'mesto') || '—') + '</td>' +
       '<td class="hist-z">' + escapeHtml(n.zach || '—') + '</td>' +
       '<td class="hist-z">' + escapeHtml(n.otch || '—') + '</td>' +
-      '<td style="text-align:right;">' + days + (end ? '' : '*') + '</td></tr>';
+      '<td style="text-align:right;">' + days + (end ? '' : '*') + '</td>' +
+      '<td style="text-align:right;white-space:nowrap;">' + br.suma.toFixed(2) + (end ? '' : '*') + '</td></tr>';
   });
   let html = '<div class="hist-head"><div class="hist-name">' + escapeHtml(m.ime) + '</div>' +
     '<div class="hist-meta">Код WS ' + escapeHtml(m.kod) + ' · Инв./ДН № ' + escapeHtml(dn) + (m.kat ? ' · ' + escapeHtml(m.kat) : '') + '</div>' +
-    '<div class="hist-meta">Записи: <b>' + items.length + '</b> · Таксувани дни общо: <b>' + totalDays + '</b></div></div>';
+    '<div class="hist-meta">Записи: <b>' + items.length + '</b> · Таксувани дни общо: <b>' + totalDays + '</b> · Сума общо: <b>' + totalSuma.toFixed(2) + ' €</b></div></div>';
   if (!items.length) {
     html += '<div class="empty">Няма записи за тази машина.</div>';
   } else {
     html += '<div class="hist-scroll"><table class="hist-table"><thead><tr>' +
-      '<th>Зачислена</th><th>Отчислена</th><th>Направление</th><th>Приел</th><th>Предал</th><th>Местонахождение</th><th>Забележка (зачисл.)</th><th>Забележка (отчисл.)</th><th style="text-align:right;">Дни</th>' +
+      '<th>Зачислена</th><th>Отчислена</th><th>Направление</th><th>Приел</th><th>Предал</th><th>Местонахождение</th><th>Забележка (зачисл.)</th><th>Забележка (отчисл.)</th><th style="text-align:right;">Дни</th><th style="text-align:right;">Сума (€)</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
       (items.some(it => !getOtchDate(it)) ? '<div class="hist-note">* до днес, машината още е при ползвател</div>' : '') +
-      '<div class="hist-note">Дните са по правилото до 29 дни на календарен месец.</div>';
+      '<div class="hist-note">Дните са по правилото до 29 дни на календарен месец. Сумата е по цената, валидна за всеки месец.</div>';
   }
   document.getElementById('history-body').innerHTML = html;
   document.getElementById('modal-history').classList.add('open');
@@ -1985,13 +1994,19 @@ async function submitOtchislyavane() {
   if (currentOtchisliId == null) { showToast('Грешка: липсва ID на машината!', true); return; }
   try {
     let billingDays = 0, suma = 0;
+    // Без заредена история на цените не изчисляваме сума (иначе ще излезе по старата цена)
+    if (!PRICE_HISTORY_OK && !(await loadPriceHistory())) {
+      showToast('Цените не могат да се заредят. Опитайте отново след малко.', true);
+      return;
+    }
     const spItem = spData.find(item => (item.ID ?? item.id) == currentOtchisliId);
     if (spItem) {
       const startDate = f(spItem, 'dz');
       const price = parseFloat(f(spItem, 'cena')) || 0;
       if (startDate && data) {
-        billingDays = calcBillingDays(startDate, data);
-        suma = Math.round(billingDays * price * 100) / 100;
+        const b = calcBillingBreakdown(f(spItem, 'kod'), startDate, data, price);
+        billingDays = b.days;
+        suma = b.suma;
       }
     }
     const payload = { ID: currentOtchisliId, "ДатаОтчисляване": data, "Предал": predal, "СлужителМиТ": sluzhitel, "БройДни": billingDays, "Сума": suma, "ЗабележкаОтчисляване": zabelezhka };
@@ -2175,12 +2190,30 @@ let importColumnMap = { kod: null, ime: null, kat: null, cena: null };
 let importPreviewRows = [];
 let dropZoneInitialized = false;
 
+// Месеци за „Новите цени важат от“: от предходния до 12 месеца напред (същото ограничение като в proxy)
+const BG_MONTHS = ['Януари','Февруари','Март','Април','Май','Юни','Юли','Август','Септември','Октомври','Ноември','Декември'];
+function fillValidFromOptions() {
+  const sel = document.getElementById('import-valid-from');
+  if (!sel) return;
+  const now = new Date();
+  let html = '<option value="">-- Изберете месец --</option><option value="none">Без промяна на цените (само каталог)</option>';
+  for (let i = -1; i <= 12; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    const v = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01';
+    html += '<option value="' + v + '">' + BG_MONTHS[d.getMonth()] + ' ' + d.getFullYear() + '</option>';
+  }
+  sel.innerHTML = html;
+  sel.value = '';
+}
+
 function openImportModal() {
   if (currentRole !== 'admin' || !canImport) return;
   importParsedData = [];
   importExcelHeaders = [];
   importColumnMap = { kod: null, ime: null, kat: null, cena: null };
   importPreviewRows = [];
+  document.getElementById('import-replace-all').checked = false;
+  fillValidFromOptions();
   document.getElementById('import-dropzone').classList.remove('drag-over');
   showImportStep(1);
   if (!dropZoneInitialized) { setupDropZone(); dropZoneInitialized = true; }
@@ -2259,7 +2292,7 @@ function buildColumnMapUI() {
     { key: 'kod',  label: 'Код WS (уникален)' },
     { key: 'ime',  label: 'Наименование' },
     { key: 'kat',  label: 'Категория' },
-    { key: 'cena', label: 'Цена (лв/ден)' }
+    { key: 'cena', label: 'Цена (EUR/ден)' }
   ];
   const opts = importExcelHeaders.map((h, i) =>
     '<option value="' + i + '">' + escapeHtml(h) + '</option>'
@@ -2372,12 +2405,27 @@ function importPrevStep() {
   }
 }
 
+let importHistoryCount = 0;
+
 async function confirmImport() {
   if (currentRole !== 'admin' || !canImport) { showToast('Нямате право за импорт на машини.', true); return; }
   const allRows = importPreviewRows.filter(r => r.kod);
   if (!allRows.length) { showToast('Няма редове за импорт!', true); return; }
   const replaceAll = document.getElementById('import-replace-all').checked;
-  console.log('[import] v3 start — replaceAll:', replaceAll, 'rows:', allRows.length);
+  const vfSel = document.getElementById('import-valid-from');
+  const vfVal = vfSel ? vfSel.value : '';
+  if (!vfVal) { showToast('Изберете от кой месец важат новите цени (или „Без промяна на цените“).', true); vfSel && vfSel.focus(); return; }
+  const validFrom = vfVal === 'none' ? '' : vfVal;
+  if (validFrom) {
+    const label = vfSel.options[vfSel.selectedIndex].textContent;
+    const okVf = confirm(
+      'Цените от файла ще важат от ' + label + ' нататък,\n' +
+      'включително за машините, които в момента са на обекти.\n\n' +
+      'Месеците преди ' + label + ' остават по старите цени.\n\nПродължаване?'
+    );
+    if (!okVf) return;
+  }
+  console.log('[import] v4 start — replaceAll:', replaceAll, 'validFrom:', validFrom || '(без)', 'rows:', allRows.length);
   if (replaceAll) {
     const ok = confirm(
       '⚠ Сигурни ли сте?\n\n' +
@@ -2399,7 +2447,8 @@ async function confirmImport() {
     const dupCount = allRows.length - dedupMap.size;
     if (replaceAll) {
       btnConfirm.textContent = 'Изтриване и запис...';
-      const result = await callProxy('catalog-replace', { machines: upsertData });
+      const result = await callProxy('catalog-replace', validFrom ? { machines: upsertData, valid_from: validFrom } : { machines: upsertData });
+      importHistoryCount = (() => { try { return JSON.parse(result.text).history || 0; } catch { return 0; } })();
       if (!result.ok) {
         let errMsg = `[${result.status}] ${result.text}`;
         try { errMsg = JSON.parse(result.text).error || errMsg; } catch { /* ignore */ }
@@ -2407,7 +2456,8 @@ async function confirmImport() {
       }
     } else {
       btnConfirm.textContent = 'Записване...';
-      const result2 = await callProxy('catalog-upsert', { machines: upsertData });
+      const result2 = await callProxy('catalog-upsert', validFrom ? { machines: upsertData, valid_from: validFrom } : { machines: upsertData });
+      importHistoryCount = (() => { try { return JSON.parse(result2.text).history || 0; } catch { return 0; } })();
       console.log('[import] catalog-upsert response:', result2.status, result2.text.substring(0, 300));
       if (!result2.ok) {
         let errMsg2 = `[${result2.status}] ${result2.text}`;
@@ -2421,9 +2471,11 @@ async function confirmImport() {
       (replaceAll ? 'Списъкът е заменен! ' : 'Импортирани ') +
       dedupMap.size + ' машини!' +
       (skipCnt > 0 ? ' (' + skipCnt + ' пропуснати — без код)' : '') +
-      (dupCount > 0 ? ' (' + dupCount + ' дублирани)' : '')
+      (dupCount > 0 ? ' (' + dupCount + ' дублирани)' : '') +
+      (validFrom ? ' Цени в историята: ' + importHistoryCount + '.' : '')
     );
     await loadMachinesCatalog();
+    await loadPriceHistory();
     filterMachineSelect();
     updateStats();
     renderTable();
@@ -2461,6 +2513,70 @@ function openReportModal() {
 
 // Изчислява припокриващите се фактурируеми дни (правило: макс 29 дни/месец) между
 // периода на ползване [assignStart, assignEnd] и филтърния период [rangeStart, rangeEnd]
+// ===== ИСТОРИЯ НА ЦЕНИТЕ (machinery_price_history през proxy) =====
+// Цена за месец: последната цена от историята с „важи от“ <= 1-во число на месеца.
+// Ако за месеца няма цена в историята → цената, записана при зачисляването (както досега).
+let PRICE_HISTORY = {};      // kod -> [{ from: 'YYYY-MM-01', cena }] във възходящ ред
+let PRICE_HISTORY_OK = false;
+
+async function loadPriceHistory() {
+  PRICE_HISTORY_OK = false;
+  const map = {};
+  try {
+    const { ok, text } = await callProxy('price-history', {});
+    if (!ok) { console.warn('[PRICES] отказ'); return false; }
+    const j = JSON.parse(text);
+    (j.data || []).forEach(r => {
+      const k = String(r.kod);
+      (map[k] = map[k] || []).push({ from: String(r.valid_from).slice(0, 10), cena: Number(r.cena) });
+    });
+    Object.values(map).forEach(a => a.sort((x, y) => (x.from < y.from ? -1 : 1)));
+    PRICE_HISTORY = map;
+    PRICE_HISTORY_OK = true;
+    console.log('[PRICES] история за ' + Object.keys(map).length + ' машини');
+    return true;
+  } catch (e) {
+    console.warn('[PRICES] грешка:', e.message);
+    return false;
+  }
+}
+
+function priceForMonth(kod, monthStartStr, fallbackPrice) {
+  const a = PRICE_HISTORY[String(kod)];
+  let p = null;
+  if (a) for (const r of a) { if (r.from <= monthStartStr) p = r.cena; else break; }
+  return p != null ? p : (Number(fallbackPrice) || 0);
+}
+
+// Същото броене на дни като calcBillingDays (макс. 29 на календарен месец), но с цена за всеки месец.
+// segs: последователни месеци с еднаква цена, обединени в един сегмент.
+function calcBillingBreakdown(kod, startDateStr, endDateStr, fallbackPrice) {
+  const start = new Date(startDateStr);
+  const end = new Date(endDateStr);
+  const segs = [];
+  let days = 0, suma = 0;
+  let current = new Date(start.getFullYear(), start.getMonth(), 1);
+  while (current <= end) {
+    const nextMonth = new Date(current.getFullYear(), current.getMonth() + 1, 1);
+    const monthEnd = new Date(nextMonth.getTime() - 86400000);
+    const effStart = start > current ? start : current;
+    const effEnd = end < monthEnd ? end : monthEnd;
+    const d = Math.round((effEnd - effStart) / 86400000) + 1;
+    if (d > 0) {
+      const md = Math.min(d, 29);
+      const ms = current.getFullYear() + '-' + String(current.getMonth() + 1).padStart(2, '0') + '-01';
+      const cena = priceForMonth(kod, ms, fallbackPrice);
+      const last = segs[segs.length - 1];
+      if (last && last.cena === cena) { last.days += md; last.end = effEnd; }
+      else segs.push({ start: effStart, end: effEnd, days: md, cena: cena });
+      days += md;
+      suma += md * cena;
+    }
+    current = nextMonth;
+  }
+  return { days: days, suma: Math.round(suma * 100) / 100, segs: segs };
+}
+
 function calcOverlapBillingDays(assignStartStr, assignEndStr, rangeStartStr, rangeEndStr) {
   const aStart = new Date(assignStartStr);
   const aEnd = assignEndStr ? new Date(assignEndStr) : new Date(rangeEndStr);
@@ -2502,17 +2618,21 @@ function generateReport() {
     const dotVal = dot ? item[dot] : null;
     const overlap = calcOverlapBillingDays(dz, dotVal, startStr, endStr);
     if (overlap.days <= 0) return;
-    const cena = parseFloat(f(item, 'cena')) || m.cena || 0;
-    reportRows.push({
-      dir: f(item, 'dir') || '—',
-      kat: m.kat,
-      ime: m.ime,
-      kod: m.kod,
-      periodStart: overlap.start.toLocaleDateString('bg-BG'),
-      periodEnd: overlap.end.toLocaleDateString('bg-BG'),
-      days: overlap.days,
-      cena: cena,
-      suma: Math.round(overlap.days * cena * 100) / 100
+    const spCena = parseFloat(f(item, 'cena')) || m.cena || 0;
+    // Един ред за всеки период с еднаква цена (напр. октомври по старата, ноември по новата)
+    const br = calcBillingBreakdown(kod, overlap.start.toISOString().split('T')[0], overlap.end.toISOString().split('T')[0], spCena);
+    br.segs.forEach(sg => {
+      reportRows.push({
+        dir: f(item, 'dir') || '—',
+        kat: m.kat,
+        ime: m.ime,
+        kod: m.kod,
+        periodStart: sg.start.toLocaleDateString('bg-BG'),
+        periodEnd: sg.end.toLocaleDateString('bg-BG'),
+        days: sg.days,
+        cena: sg.cena,
+        suma: Math.round(sg.days * sg.cena * 100) / 100
+      });
     });
   });
 
