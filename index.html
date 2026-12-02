@@ -1858,7 +1858,7 @@ function openHistory(kod) {
       '<th>Зачислена</th><th>Отчислена</th><th>Направление</th><th>Приел</th><th>Предал</th><th>Местонахождение</th><th>Забележка (зачисл.)</th><th>Забележка (отчисл.)</th><th style="text-align:right;">Дни</th><th style="text-align:right;">Сума (€)</th>' +
       '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
       (items.some(it => !getOtchDate(it)) ? '<div class="hist-note">* до днес, машината още е при ползвател</div>' : '') +
-      '<div class="hist-note">Дните са по правилото до 29 дни на календарен месец. Сумата е по цената, валидна за всеки месец.</div>';
+      '<div class="hist-note">Дните се броят до 29 на календарен месец за месеците до октомври 2026 включително; от 01.11.2026 се броят всички календарни дни. Сумата е по цената, валидна за всеки месец.</div>';
   }
   document.getElementById('history-body').innerHTML = html;
   document.getElementById('modal-history').classList.add('open');
@@ -2563,7 +2563,7 @@ function calcBillingBreakdown(kod, startDateStr, endDateStr, fallbackPrice) {
     const effEnd = end < monthEnd ? end : monthEnd;
     const d = Math.round((effEnd - effStart) / 86400000) + 1;
     if (d > 0) {
-      const md = Math.min(d, 29);
+      const md = Math.min(d, monthDayCap(current));
       const ms = current.getFullYear() + '-' + String(current.getMonth() + 1).padStart(2, '0') + '-01';
       const cena = priceForMonth(kod, ms, fallbackPrice);
       const last = segs[segs.length - 1];
@@ -2836,6 +2836,11 @@ function matchPlace(raw) {
   return hit || (p.charAt(0).toUpperCase() + p.slice(1));
 }
 
+const FULL_DAYS_FROM = new Date(2026, 10, 1); // 01.11.2026, локално време
+function monthDayCap(monthStartDate) {
+  return monthStartDate < FULL_DAYS_FROM ? 29 : Infinity;
+}
+
 function calcBillingDays(startDateStr, endDateStr) {
   const start = new Date(startDateStr);
   const end = new Date(endDateStr);
@@ -2847,7 +2852,7 @@ function calcBillingDays(startDateStr, endDateStr) {
     const effStart = start > current ? start : current;
     const effEnd = end < monthEnd ? end : monthEnd;
     const days = Math.round((effEnd - effStart) / 86400000) + 1;
-    if (days > 0) total += Math.min(days, 29);
+    if (days > 0) total += Math.min(days, monthDayCap(current));
     current = nextMonth;
   }
   return total;
