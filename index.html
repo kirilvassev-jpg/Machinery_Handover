@@ -924,8 +924,17 @@ async function getMsal() {
   return msalInstance;
 }
 
-/** Acquires a Bearer token for the proxy. */
-async function getProxyToken() {
+/** Acquires a Bearer token for the proxy. Успоредните заявки споделят една и съща заявка за пропуск,
+ *  за да не се отварят няколко прозореца за вход едновременно. */
+let tokenInFlight = null;
+function getProxyToken() {
+  if (!tokenInFlight) {
+    tokenInFlight = acquireProxyToken().finally(() => { tokenInFlight = null; });
+  }
+  return tokenInFlight;
+}
+
+async function acquireProxyToken() {
   const instance = await getMsal();
   const accounts = instance.getAllAccounts();
   if (!accounts.length) throw new Error('Not logged in');
@@ -1344,9 +1353,9 @@ let loadGen = 0; // увеличава се при изход, за да не с
 async function loadFromSharePoint(waitFor) {
   const myGen = loadGen;
   document.getElementById('table-container').innerHTML = '<div class="loading"><span class="spinner"></span>Зареждане от SharePoint...</div>';
-  // Потвържденията се зареждат успоредно; таблицата не ги чака, ако закъснеят
-  let confDone = false;
-  const confP = loadConfirmations().then(() => { confDone = true; });
+  // Потвържденията се зареждат успоредно със записите (по-кратки са, обикновено идват първи)
+  const confP = loadConfirmations(myGen);
+  let rows;
   try {
     const result = await callProxy('read', {});
     const { ok: readOk, status: readStatus, text } = result;
@@ -1355,32 +1364,28 @@ async function loadFromSharePoint(waitFor) {
     if (!text || text.trim() === '') throw new Error('Празен отговор от прокси');
     const data = JSON.parse(text);
     if (!readOk) throw new Error((data && data.error) || ('HTTP ' + readStatus));
-    if (Array.isArray(data)) spData = data;
-    else if (Array.isArray(data.value)) spData = data.value;
-    else if (data.body && Array.isArray(data.body)) spData = data.body;
-    else if (data.body && Array.isArray(data.body.value)) spData = data.body.value;
+    if (Array.isArray(data)) rows = data;
+    else if (Array.isArray(data.value)) rows = data.value;
+    else if (data.body && Array.isArray(data.body)) rows = data.body;
+    else if (data.body && Array.isArray(data.body.value)) rows = data.body.value;
     else throw new Error('Непознат формат на данните');
-    console.log('[READ] заети машини (записи в SP):', spData.length);
+    console.log('[READ] записи в SP:', rows.length);
   } catch(e) {
     console.error('[READ] error:', e);
     document.getElementById('table-container').innerHTML = '<div class="empty">Грешка при зареждане: ' + escapeHtml(e.message) + '</div>';
     return;
   }
-  if (waitFor) await waitFor;
+  // Записите се публикуват едва когато и каталогът, цените и потвържденията са готови,
+  // за да не се направи справка с непълни данни
+  await Promise.all([waitFor, confP]);
   if (myGen !== loadGen) return;
+  spData = rows;
   buildSpMap();
   applyViewerScope();
   refreshKategoriiFromMachines();
   refreshSuggestions();
   renderTable();
   updateStats();
-  if (!confDone) {
-    // Потвържденията още идват → дорисуваме статусите, когато пристигнат
-    await confP;
-    if (myGen !== loadGen) return;
-    renderTable();
-    updateStats();
-  }
 }
 
 function showDebug() {
@@ -1861,9 +1866,11 @@ function escapeHtml(str) {
   return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
 }
 
-async function loadConfirmations() {
+async function loadConfirmations(gen) {
+  const myGen = gen != null ? gen : loadGen;
   try {
     const { ok, text } = await callProxy('confirmations-list', {});
+    if (myGen !== loadGen) return; // потребителят е излязъл междувременно
     if (!ok) { console.warn('[CONFIRM] Грешка при зареждане:', text); return; }
     const data = (JSON.parse(text) || {}).data;
     confirmationsMap = {};

@@ -125,19 +125,24 @@ async function readFlowText(): Promise<string> {
   return await r.text();
 }
 
-// Кодовете на машините, които някога са били в направлението на зрителя (кеш 2 мин)
-const kodCache = new Map<string, { kods: Set<string>; until: number }>();
-async function viewerKods(dir: string): Promise<Set<string>> {
+// Кодовете на машините, които някога са били в направлението на зрителя (кеш 2 мин).
+// Кешира се и заявката в ход, за да не четат каталогът и цените SharePoint по два пъти.
+const kodCache = new Map<string, { kods: Promise<Set<string>>; until: number }>();
+function viewerKods(dir: string): Promise<Set<string>> {
   const c = kodCache.get(dir);
   if (c && c.until > Date.now()) return c.kods;
-  const filtered = filterRowsByDir(await readFlowText(), dir);
-  if (filtered === null) throw new Error("Непознат формат на данните");
-  const kods = new Set<string>();
-  for (const r of extractRows(JSON.parse(filtered)) ?? []) {
-    const k = r && r[SP_KOD_FIELD];
-    if (k != null && String(k).trim()) kods.add(String(k).trim());
-  }
+  const kods = (async () => {
+    const filtered = filterRowsByDir(await readFlowText(), dir);
+    if (filtered === null) throw new Error("Непознат формат на данните");
+    const set = new Set<string>();
+    for (const r of extractRows(JSON.parse(filtered)) ?? []) {
+      const k = r && r[SP_KOD_FIELD];
+      if (k != null && String(k).trim()) set.add(String(k).trim());
+    }
+    return set;
+  })();
   kodCache.set(dir, { kods, until: Date.now() + 2 * 60000 });
+  kods.catch(() => kodCache.delete(dir)); // при грешка не пазим неуспешния резултат
   return kods;
 }
 
