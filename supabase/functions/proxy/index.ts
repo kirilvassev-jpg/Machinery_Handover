@@ -191,6 +191,7 @@ Deno.serve(async (req: Request) => {
   const ALLOWED_ACTIONS = [
     "whoami", "read", "zachisli", "otchisli", "catalog-replace", "catalog-upsert",
     "confirmations-list", "confirmation-create", "price-history", "catalog",
+    "viewers-list", "viewers-save", "viewers-delete",
   ];
   if (!ALLOWED_ACTIONS.includes(action)) return json({ error: `Невалидно действие: ${action}` }, 400);
 
@@ -282,6 +283,37 @@ Deno.serve(async (req: Request) => {
   if (!adm.isAdmin) {
     console.warn(`[proxy] ЗАБРАНЕНО: ${userEmail} → ${action}`);
     return json({ error: "Forbidden — изисква се администраторска роля" }, 403);
+  }
+
+  // ═══ Управление на акаунтите „Преглед“ — само с право за импорт (can_import) ═══
+  if (action === "viewers-list" || action === "viewers-save" || action === "viewers-delete") {
+    if (!adm.canImport) {
+      console.warn(`[proxy] ЗАБРАНЕНО управление на зрители: ${userEmail}`);
+      return json({ error: "Forbidden — няма право за управление на достъпа" }, 403);
+    }
+    if (action === "viewers-save" || action === "viewers-delete") {
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Невалиден имейл" }, 400);
+      if (action === "viewers-save") {
+        const domain = email.split("@")[1] ?? "";
+        if (!EMAIL_DOMAINS.includes(domain)) return json({ error: "Имейлът трябва да е от домейн " + EMAIL_DOMAINS.join(", ") }, 400);
+        const napravlenie = String(body.napravlenie ?? "").trim();
+        if (!napravlenie) return json({ error: "Изберете направление" }, 400);
+        const isAdm = await getAdmin(email);
+        if (isAdm.isAdmin) return json({ error: "Този имейл е администратор — администраторите виждат всичко" }, 400);
+        const { error } = await db.from("machinery_viewers").upsert({ email, napravlenie }, { onConflict: "email" });
+        if (error) return json({ error: "Грешка при запис: " + error.message }, 400);
+        console.log(`[proxy] зрител добавен/променен: ${email} → ${napravlenie} (от ${userEmail})`);
+      } else {
+        const { error } = await db.from("machinery_viewers").delete().eq("email", email);
+        if (error) return json({ error: "Грешка при изтриване: " + error.message }, 500);
+        console.log(`[proxy] зрител премахнат: ${email} (от ${userEmail})`);
+      }
+    }
+    const { data, error } = await db.from("machinery_viewers")
+      .select("email, napravlenie, created_at").order("napravlenie").order("email");
+    if (error) return json({ error: "Грешка при четене" }, 500);
+    return json({ data: data ?? [] }, 200);
   }
 
   if (action === "confirmation-create") {

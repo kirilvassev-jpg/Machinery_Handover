@@ -444,6 +444,7 @@
         <button class="admin-dropdown-btn" onclick="toggleAdminMenu()">⚙ Админ ▾</button>
         <div class="admin-menu" id="admin-menu">
           <button id="btn-import-menu" style="display:none;" onclick="openImportModal(); closeAdminMenu()">⬆ Импорт машини</button>
+          <button id="btn-viewers-menu" style="display:none;" onclick="openViewersModal(); closeAdminMenu()">👁 Достъп за преглед</button>
         </div>
       </div>
       <span class="viewer-badge" id="viewer-badge" style="display:none;"></span>
@@ -529,6 +530,35 @@
 </div>
 
 <!-- MODAL DEBUG -->
+<div class="modal-overlay" id="modal-viewers">
+  <div class="modal" style="width:720px;max-width:98vw;">
+    <div class="modal-header">
+      <h3>👁 Достъп за преглед</h3>
+      <button class="modal-close" aria-label="Затвори" onclick="closeModal('modal-viewers')">×</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:13px;color:#475569;margin-bottom:12px;">
+        Акаунтите за преглед виждат само машините на своето направление (с цени, дни и суми) и справката.
+        Не могат да зачисляват, отчисляват или да импортират. Промяната важи при следващото им влизане.
+      </p>
+      <div class="form-grid" style="margin-bottom:12px;">
+        <div class="form-group">
+          <label>Имейл (Microsoft акаунт) <span class="required-star">*</span></label>
+          <input type="email" id="vw-email" autocomplete="off" placeholder="ime.familia@raicommerce.bg">
+        </div>
+        <div class="form-group">
+          <label>Направление <span class="required-star">*</span></label>
+          <select id="vw-dir"></select>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:16px;">
+        <button class="btn-save" id="vw-btn-save" onclick="saveViewer()">+ Добави / промени</button>
+      </div>
+      <div id="vw-list"><div class="loading"><span class="spinner"></span>Зареждане...</div></div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-debug">
   <div class="modal" style="width:780px;max-width:98vw;">
     <div class="modal-header" style="background:#1e1e1e;">
@@ -1020,6 +1050,9 @@ function applyRoleUI() {
   // „Импорт машини“ се вижда само на потребители с право за импорт
   const importBtn = document.getElementById('btn-import-menu');
   if (importBtn) importBtn.style.display = (isAdmin && canImport) ? 'block' : 'none';
+  // „Достъп за преглед“ — само с право за импорт (сървърът проверява същото)
+  const viewersBtn = document.getElementById('btn-viewers-menu');
+  if (viewersBtn) viewersBtn.style.display = (isAdmin && canImport) ? 'block' : 'none';
   // Notification bell (for admins)
   const bell = document.getElementById('notif-bell');
   if (bell) bell.style.display = isAdmin ? 'inline-flex' : 'none';
@@ -2571,6 +2604,72 @@ function exportReportPDF() {
   window.print();
 }
 // ===== КРАЙ СПРАВКА =====
+
+// ===== ДОСТЪП ЗА ПРЕГЛЕД (machinery_viewers през proxy) =====
+function openViewersModal() {
+  if (currentRole !== 'admin' || !canImport) return;
+  const sel = document.getElementById('vw-dir');
+  sel.innerHTML = '';
+  NAPRAVLENIYA.forEach(d => { const o = document.createElement('option'); o.value = d; o.textContent = d; sel.appendChild(o); });
+  document.getElementById('vw-email').value = '';
+  document.getElementById('modal-viewers').classList.add('open');
+  viewersCall('viewers-list', {});
+}
+
+async function viewersCall(action, body) {
+  const list = document.getElementById('vw-list');
+  try {
+    const { ok, status, text } = await callProxy(action, body);
+    let j = {};
+    try { j = JSON.parse(text); } catch (e) { /* празен отговор */ }
+    if (!ok) throw new Error(j.error || ('HTTP ' + status));
+    renderViewers(j.data || []);
+    return true;
+  } catch (e) {
+    showToast(e.message, true);
+    if (action === 'viewers-list') list.innerHTML = '<div class="empty">Грешка: ' + escapeHtml(e.message) + '</div>';
+    return false;
+  }
+}
+
+function renderViewers(rows) {
+  const list = document.getElementById('vw-list');
+  if (!rows.length) { list.innerHTML = '<div class="empty">Няма акаунти за преглед.</div>'; return; }
+  let html = '<div class="table-scroll"><table class="report-table"><thead><tr>' +
+    '<th>Имейл</th><th>Направление</th><th>Добавен</th><th></th></tr></thead><tbody>';
+  rows.forEach(r => {
+    html += '<tr><td>' + escapeHtml(r.email) + '</td><td>' + escapeHtml(r.napravlenie) + '</td>' +
+      '<td>' + escapeHtml(formatDate(r.created_at)) + '</td>' +
+      '<td style="text-align:right;white-space:nowrap;">' +
+      '<button type="button" class="action-btn" data-email="' + escapeHtml(r.email) + '" data-dir="' + escapeHtml(r.napravlenie) + '" onclick="editViewer(this.dataset.email, this.dataset.dir)">Промени</button> ' +
+      '<button type="button" class="action-btn btn-otchisli" data-email="' + escapeHtml(r.email) + '" onclick="deleteViewer(this.dataset.email)">Премахни</button>' +
+      '</td></tr>';
+  });
+  list.innerHTML = html + '</tbody></table></div>';
+}
+
+function editViewer(email, dir) {
+  document.getElementById('vw-email').value = email;
+  document.getElementById('vw-dir').value = dir;
+  document.getElementById('vw-email').focus();
+}
+
+async function saveViewer() {
+  const email = cleanSpaces(document.getElementById('vw-email').value).toLowerCase();
+  const napravlenie = document.getElementById('vw-dir').value;
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showToast('Въведете валиден имейл.', true); return; }
+  if (!napravlenie) { showToast('Изберете направление.', true); return; }
+  const btn = document.getElementById('vw-btn-save');
+  btn.disabled = true;
+  const ok = await viewersCall('viewers-save', { email, napravlenie });
+  btn.disabled = false;
+  if (ok) { document.getElementById('vw-email').value = ''; showToast('Запазено: ' + email + ' → ' + napravlenie); }
+}
+
+async function deleteViewer(email) {
+  if (!confirm('Да се премахне ли достъпът за преглед на ' + email + '?')) return;
+  if (await viewersCall('viewers-delete', { email })) showToast('Премахнат: ' + email);
+}
 
 
 
