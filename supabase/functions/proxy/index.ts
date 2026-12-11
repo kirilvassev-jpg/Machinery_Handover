@@ -110,6 +110,45 @@ function filterRowsByDir(raw: string, dir: string): string | null {
   return null; // непознат формат → не връщаме нищо (по-добре празно, отколкото всички данни)
 }
 
+const SP_KOD_FIELD = "OData__x041a__x043e__x0434_"; // SharePoint колона „Код“
+
+// Чете всички записи от SharePoint (Flow „Четене“) като текст
+async function readFlowText(): Promise<string> {
+  const readUrl = Deno.env.get("FLOW_READ_URL");
+  if (!readUrl) throw new Error("FLOW_READ_URL не е зададен");
+  const flowSecret = Deno.env.get("FLOW_SECRET");
+  const r = await fetch(readUrl, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(flowSecret ? { secret: flowSecret } : {}),
+  });
+  if (!r.ok) throw new Error("Flow „Четене“ → " + r.status);
+  return await r.text();
+}
+
+// Кодовете на машините, които някога са били в направлението на зрителя (кеш 2 мин)
+const kodCache = new Map<string, { kods: Set<string>; until: number }>();
+async function viewerKods(dir: string): Promise<Set<string>> {
+  const c = kodCache.get(dir);
+  if (c && c.until > Date.now()) return c.kods;
+  const filtered = filterRowsByDir(await readFlowText(), dir);
+  if (filtered === null) throw new Error("Непознат формат на данните");
+  const kods = new Set<string>();
+  for (const r of extractRows(JSON.parse(filtered)) ?? []) {
+    const k = r && r[SP_KOD_FIELD];
+    if (k != null && String(k).trim()) kods.add(String(k).trim());
+  }
+  kodCache.set(dir, { kods, until: Date.now() + 2 * 60000 });
+  return kods;
+}
+
+function extractRows(data: any): any[] | null {
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.value)) return data.value;
+  if (data && Array.isArray(data.body)) return data.body;
+  if (data && data.body && Array.isArray(data.body.value)) return data.body.value;
+  return null;
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONFIRM_PUBLIC_FIELDS =
   "id, machine_kod, machine_name, category, direction, recipient_name, location, condition, assignment_date, employee_mit, confirmed, confirmed_at";
@@ -171,11 +210,19 @@ Deno.serve(async (req: Request) => {
   }
 
   // Каталог с машини – за всеки влязъл (вместо пряко четене с публичния ключ)
+  // Зрителят получава само машините от своето направление.
   if (action === "catalog") {
     const { data, error } = await db.from("machinery_catalog")
       .select("kod, ime, kat, cena").order("kat").order("kod");
     if (error) return json({ error: "Грешка при четене на каталога" }, 500);
-    return json({ data: data ?? [] }, 200);
+    if (!viewerDir) return json({ data: data ?? [] }, 200);
+    try {
+      const kods = await viewerKods(viewerDir);
+      return json({ data: (data ?? []).filter((m: any) => kods.has(String(m.kod))) }, 200);
+    } catch (e) {
+      console.error("[proxy] каталог (преглед):", e);
+      return json({ error: "Грешка при четене от SharePoint" }, 502);
+    }
   }
 
   // Списък с потвържденията – за всеки влязъл служител; зрителят вижда само своето направление
@@ -204,7 +251,14 @@ Deno.serve(async (req: Request) => {
       all.push(...(data ?? []));
       if (!data || data.length < 1000) break;
     }
-    return json({ data: all }, 200);
+    if (!viewerDir) return json({ data: all }, 200);
+    try {
+      const kods = await viewerKods(viewerDir);
+      return json({ data: all.filter((r: any) => kods.has(String(r.kod))) }, 200);
+    } catch (e) {
+      console.error("[proxy] цени (преглед):", e);
+      return json({ error: "Грешка при четене от SharePoint" }, 502);
+    }
   }
 
   // Зрител: само четене от SharePoint, филтрирано до неговото направление. Всичко друго – отказ.
@@ -213,16 +267,8 @@ Deno.serve(async (req: Request) => {
       console.warn(`[proxy] ЗАБРАНЕНО (преглед): ${userEmail} → ${action}`);
       return json({ error: "Forbidden — акаунтът е само за преглед" }, 403);
     }
-    const readUrl = Deno.env.get("FLOW_READ_URL");
-    if (!readUrl) return json({ error: "Грешна конфигурация — Flow URL не е зададен" }, 500);
-    const flowSecret = Deno.env.get("FLOW_SECRET");
     try {
-      const flowRes = await fetch(readUrl, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(flowSecret ? { secret: flowSecret } : {}),
-      });
-      if (!flowRes.ok) return json({ error: "Грешка при четене от SharePoint" }, 502);
-      const filtered = filterRowsByDir(await flowRes.text(), viewerDir);
+      const filtered = filterRowsByDir(await readFlowText(), viewerDir);
       if (filtered === null) return json({ error: "Непознат формат на данните" }, 502);
       console.log(`[proxy] преглед: ${userEmail} → read (${viewerDir})`);
       return new Response(filtered, { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
