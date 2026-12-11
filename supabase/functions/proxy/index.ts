@@ -56,6 +56,34 @@ async function getAdmin(email: string) {
   return res.data ? { isAdmin: true, canImport: (res.data as any).can_import === true } : { isAdmin: false, canImport: false };
 }
 
+// ───────── Роля „Преглед“ (само четене, само едно направление) ─────────
+// Таблица machinery_viewers (email, napravlenie). Администраторът винаги има предимство.
+async function getViewer(email: string): Promise<string | null> {
+  const { data, error } = await db.from("machinery_viewers").select("napravlenie").eq("email", email).maybeSingle();
+  if (error || !data) return null;
+  const dir = String((data as any).napravlenie ?? "").trim();
+  return dir || null;
+}
+
+// SharePoint колона „Направление“ (OData име на кирилската колона)
+const SP_DIR_FIELD = "OData__x041d__x0430__x043f__x0440__x04";
+const normDir = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+
+// Оставя само редовете от направлението на зрителя. Запазва формата на отговора на Flow.
+function filterRowsByDir(raw: string, dir: string): string | null {
+  let data: any;
+  try { data = JSON.parse(raw); } catch { return null; }
+  const want = normDir(dir);
+  const keep = (rows: any[]) => rows.filter((r) => r && normDir(r[SP_DIR_FIELD]) === want);
+  if (Array.isArray(data)) return JSON.stringify(keep(data));
+  if (data && Array.isArray(data.value)) return JSON.stringify({ ...data, value: keep(data.value) });
+  if (data && Array.isArray(data.body)) return JSON.stringify({ ...data, body: keep(data.body) });
+  if (data && data.body && Array.isArray(data.body.value)) {
+    return JSON.stringify({ ...data, body: { ...data.body, value: keep(data.body.value) } });
+  }
+  return null; // непознат формат → не връщаме нищо (по-добре празно, отколкото всички данни)
+}
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CONFIRM_PUBLIC_FIELDS =
   "id, machine_kod, machine_name, category, direction, recipient_name, location, condition, assignment_date, employee_mit, confirmed, confirmed_at";
@@ -97,21 +125,34 @@ Deno.serve(async (req: Request) => {
 
   const ALLOWED_ACTIONS = [
     "whoami", "read", "zachisli", "otchisli", "catalog-replace", "catalog-upsert",
-    "confirmations-list", "confirmation-create", "price-history",
+    "confirmations-list", "confirmation-create", "price-history", "catalog",
   ];
   if (!ALLOWED_ACTIONS.includes(action)) return json({ error: `Невалидно действие: ${action}` }, 400);
 
+  // Роля: администраторът има предимство; иначе проверяваме за „Преглед“
+  const adm = await getAdmin(userEmail);
+  const viewerDir = adm.isAdmin ? null : await getViewer(userEmail);
+
   // Кой съм аз (замества четенето на machinery_admins с публичния ключ)
   if (action === "whoami") {
-    const a = await getAdmin(userEmail);
-    return json({ email: userEmail, ...a }, 200);
+    return json({ email: userEmail, ...adm, isViewer: !!viewerDir, napravlenie: viewerDir }, 200);
   }
 
-  // Списък с потвържденията – за всеки влязъл служител (както досега)
+  // Каталог с машини – за всеки влязъл (вместо пряко четене с публичния ключ)
+  if (action === "catalog") {
+    const { data, error } = await db.from("machinery_catalog")
+      .select("kod, ime, kat, cena").order("kat").order("kod");
+    if (error) return json({ error: "Грешка при четене на каталога" }, 500);
+    return json({ data: data ?? [] }, 200);
+  }
+
+  // Списък с потвържденията – за всеки влязъл служител; зрителят вижда само своето направление
   if (action === "confirmations-list") {
-    const { data, error } = await db.from("machinery_confirmations")
+    let q = db.from("machinery_confirmations")
       .select("id, machine_kod, machine_name, recipient_name, direction, confirmed, confirmed_at, created_at")
       .order("created_at", { ascending: false });
+    if (viewerDir) q = q.eq("direction", viewerDir);
+    const { data, error } = await q;
     if (error) return json({ error: "Грешка при четене" }, 500);
     return json({ data }, 200);
   }
@@ -132,8 +173,32 @@ Deno.serve(async (req: Request) => {
     return json({ data: all }, 200);
   }
 
+  // Зрител: само четене от SharePoint, филтрирано до неговото направление. Всичко друго – отказ.
+  if (viewerDir) {
+    if (action !== "read") {
+      console.warn(`[proxy] ЗАБРАНЕНО (преглед): ${userEmail} → ${action}`);
+      return json({ error: "Forbidden — акаунтът е само за преглед" }, 403);
+    }
+    const readUrl = Deno.env.get("FLOW_READ_URL");
+    if (!readUrl) return json({ error: "Грешна конфигурация — Flow URL не е зададен" }, 500);
+    const flowSecret = Deno.env.get("FLOW_SECRET");
+    try {
+      const flowRes = await fetch(readUrl, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(flowSecret ? { secret: flowSecret } : {}),
+      });
+      if (!flowRes.ok) return json({ error: "Грешка при четене от SharePoint" }, 502);
+      const filtered = filterRowsByDir(await flowRes.text(), viewerDir);
+      if (filtered === null) return json({ error: "Непознат формат на данните" }, 502);
+      console.log(`[proxy] преглед: ${userEmail} → read (${viewerDir})`);
+      return new Response(filtered, { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    } catch (e) {
+      console.error("[proxy] Грешка:", e);
+      return json({ error: "Грешка при свързване с Power Automate" }, 502);
+    }
+  }
+
   // Всичко по-долу изисква администратор
-  const adm = await getAdmin(userEmail);
   if (!adm.isAdmin) {
     console.warn(`[proxy] ЗАБРАНЕНО: ${userEmail} → ${action}`);
     return json({ error: "Forbidden — изисква се администраторска роля" }, 403);
