@@ -240,6 +240,8 @@
     #modal-report, #modal-report * { visibility: visible; }
     #modal-report { position: absolute; top: 0; left: 0; width: 100%; }
     .modal-footer, #rep-btn-excel, #rep-btn-pdf, .form-grid, #modal-report .btn-save { display: none !important; }
+    @page { size: A4 landscape; margin: 10mm; }
+    #modal-report .report-table { font-size: 9pt; }
   }
 
   /* ===== ДОПЪЛНИТЕЛНИ ЕЛЕМЕНТИ НА ТЕМАТА ===== */
@@ -261,6 +263,11 @@
   /* ===== НОВ UI: ТАБЛИЦА И ТАБЛО (етап 1) ===== */
   .admin-only { display: none !important; }
   body.is-admin .admin-only { display: inline-flex !important; }
+  /* Акаунт „Преглед“: вижда Справка и Excel експорта, но не и бутоните за промени */
+  body.is-viewer #hdr-report, body.is-viewer .tbl-export-btn { display: inline-flex !important; }
+  .viewer-badge { align-items: center; padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.45); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  body.is-viewer .hide-viewer { display: none !important; }
+  body.is-viewer #filter-dir:disabled { opacity: 0.75; cursor: not-allowed; }
   .hdr-btn { align-items: center; gap: 6px; height: 38px; padding: 0 14px; border-radius: 10px; font-size: 14px; font-weight: 500; cursor: pointer; background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.28); white-space: nowrap; }
   .hdr-btn:hover { background: rgba(255,255,255,0.22); }
   .hdr-btn.hdr-primary { background: #fff; color: #0d1f52; border-color: #fff; font-weight: 600; }
@@ -440,6 +447,7 @@
           <button id="btn-import-menu" style="display:none;" onclick="openImportModal(); closeAdminMenu()">⬆ Импорт машини</button>
         </div>
       </div>
+      <span class="viewer-badge" id="viewer-badge" style="display:none;"></span>
       <span id="role-indicator" style="display:none;"></span>
       <button class="logout-btn" id="btn-logout" style="display:none;" onclick="doLogout()">Изход</button>
     </div>
@@ -460,8 +468,8 @@
     <div class="dashboard-cards">
       <div class="dash-card"><div class="dash-info"><div class="dash-label">Общо машини</div><div class="dash-value" id="dash-total">—</div></div></div>
       <div class="dash-card"><div class="dash-info"><div class="dash-label">Заети</div><div class="dash-value busy" id="dash-busy">—</div></div></div>
-      <div class="dash-card"><div class="dash-info"><div class="dash-label">Свободни</div><div class="dash-value free" id="dash-free">—</div></div></div>
-      <div class="dash-card"><div class="dash-info"><div class="dash-label">Натоварване</div><div class="dash-value" id="dash-util">—</div><div class="util-bar"><div class="util-fill" id="dash-util-bar"></div></div></div></div>
+      <div class="dash-card hide-viewer"><div class="dash-info"><div class="dash-label">Свободни</div><div class="dash-value free" id="dash-free">—</div></div></div>
+      <div class="dash-card hide-viewer"><div class="dash-info"><div class="dash-label">Натоварване</div><div class="dash-value" id="dash-util">—</div><div class="util-bar"><div class="util-fill" id="dash-util-bar"></div></div></div></div>
     </div>
   </div>
 
@@ -471,7 +479,7 @@
     <div class="seg" role="group" aria-label="Статус">
       <button type="button" class="seg-btn active" data-st="" onclick="setStatusFilter(this.dataset.st)">Всички</button>
       <button type="button" class="seg-btn" data-st="busy" onclick="setStatusFilter(this.dataset.st)">Заети</button>
-      <button type="button" class="seg-btn" data-st="free" onclick="setStatusFilter(this.dataset.st)">Свободни</button>
+      <button type="button" class="seg-btn hide-viewer" data-st="free" onclick="setStatusFilter(this.dataset.st)">Свободни</button>
     </div>
     <div class="search-wrap">
       <input type="text" id="search" placeholder="Търсене по код, инв. №, наименование, ползвател или обект…" oninput="renderTable()">
@@ -720,6 +728,18 @@
           <label>Категория</label>
           <select id="rep-kat"><option value="">-- Всички --</option></select>
         </div>
+        <div class="form-group">
+          <label>Приел</label>
+          <input type="text" id="rep-priel" list="dl-priel" autocomplete="off" placeholder="Част от името">
+        </div>
+        <div class="form-group">
+          <label>Предал</label>
+          <input type="text" id="rep-predal" list="dl-priel" autocomplete="off" placeholder="Част от името">
+        </div>
+        <div class="form-group">
+          <label>Местонахождение</label>
+          <input type="text" id="rep-mesto" list="dl-mesto" autocomplete="off" placeholder="Част от обекта">
+        </div>
       </div>
       <div style="display:flex;gap:8px;margin-bottom:16px;">
         <button class="btn-save" onclick="generateReport()">Генерирай справка</button>
@@ -865,7 +885,7 @@ const msalConfig = {
   cache: { cacheLocation: 'sessionStorage', storeAuthStateInCookie: false }
 };
 let msalInstance = null;
-let currentRole = null; // 'admin' | 'guest'
+let currentRole = null; // 'admin' | 'viewer' | 'guest'
 let currentUserName = '';
 
 async function getMsal() {
@@ -924,18 +944,23 @@ async function callProxy(action, body = {}) {
 }
 
 let canImport = false; // право за „Импорт машини“ (колона can_import в таблицата machinery_admins)
+let viewerDir = '';     // направление на акаунт „Преглед“ (таблица machinery_viewers)
 
+// Връща ролята: 'admin', 'viewer' или 'guest'. Сървърът решава; тук само показваме.
 async function checkAdminRole(email) {
   canImport = false;
+  viewerDir = '';
   try {
     const { ok, text } = await callProxy('whoami', {});
-    if (!ok) { console.warn('whoami: отказ'); return false; }
+    if (!ok) { console.warn('whoami: отказ'); return 'guest'; }
     const j = JSON.parse(text);
     canImport = j.canImport === true;
-    return j.isAdmin === true;
+    if (j.isAdmin === true) return 'admin';
+    if (j.isViewer === true && j.napravlenie) { viewerDir = String(j.napravlenie); return 'viewer'; }
+    return 'guest';
   } catch (e) {
     console.warn('whoami грешка:', e.message);
-    return false;
+    return 'guest';
   }
 }
 
@@ -947,8 +972,7 @@ async function loginWithMicrosoft() {
     const result = await instance.loginPopup({ scopes: ['openid', 'profile', 'User.Read'] });
     const email = result.account.username;
     currentUserName = result.account.name || email;
-    const isAdmin = await checkAdminRole(email);
-    currentRole = isAdmin ? 'admin' : 'guest';
+    currentRole = await checkAdminRole(email);
     document.getElementById('login-overlay').style.display = 'none';
     applyRoleUI();
     await loadMachinesCatalog();
@@ -973,6 +997,27 @@ function applyRoleUI() {
   const adminDd = document.getElementById('admin-dropdown');
   if (adminDd) adminDd.style.display = (isAdmin && canImport) ? 'inline-block' : 'none';
   document.body.classList.toggle('is-admin', isAdmin);
+  // Акаунт „Преглед“: значка в хедъра и заключено направление
+  const isViewer = currentRole === 'viewer';
+  document.body.classList.toggle('is-viewer', isViewer);
+  const vb = document.getElementById('viewer-badge');
+  if (vb) {
+    vb.textContent = 'Преглед — ' + (viewerDir.split(' ')[0] || '');
+    vb.title = 'Само преглед: ' + viewerDir;
+    vb.style.display = isViewer ? 'inline-flex' : 'none';
+  }
+  const fs = document.getElementById('filter-status');
+  if (fs && isViewer && fs.value === 'free') fs.value = '';
+  const fd = document.getElementById('filter-dir');
+  if (fd) {
+    if (isViewer) {
+      if (!Array.from(fd.options).some(o => o.value === viewerDir)) {
+        const o = document.createElement('option'); o.value = viewerDir; o.textContent = viewerDir; fd.appendChild(o);
+      }
+      fd.value = viewerDir;
+    }
+    fd.disabled = isViewer;
+  }
   // „Импорт машини“ се вижда само на потребители с право за импорт
   const importBtn = document.getElementById('btn-import-menu');
   if (importBtn) importBtn.style.display = (isAdmin && canImport) ? 'block' : 'none';
@@ -1019,6 +1064,20 @@ async function doLogout() {
   }
   currentRole = null;
   canImport = false;
+  viewerDir = '';
+  document.body.classList.remove('is-viewer');
+  const vb = document.getElementById('viewer-badge');
+  if (vb) vb.style.display = 'none';
+  const fd = document.getElementById('filter-dir');
+  if (fd) { fd.disabled = false; fd.value = ''; }
+  loadGen++;
+  spData = []; spMap = {}; CATALOG_ALL = []; MACHINES = [];
+  lastTableData = []; reportRows = []; PRICE_HISTORY = {};
+  const fs = document.getElementById('filter-status');
+  if (fs) fs.value = '';
+  document.getElementById('table-container').innerHTML = '';
+  ['rep-summary', 'rep-table-wrap'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
+  document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
   currentUserName = '';
   document.getElementById('role-indicator').style.display = 'none';
   const adminDd = document.getElementById('admin-dropdown');
@@ -1034,321 +1093,39 @@ async function doLogout() {
 }
 // --- END AUTH ---
 
-const MACHINES_DEFAULT = [
-  // ВИБРОПЛОЧИ И ТРАМБОВКИ
-  {kod:"08040208",ime:"0208 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030210",ime:"0210 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030211",ime:"0211 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030213",ime:"0213 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08032014",ime:"0214 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030215",ime:"0215 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030216",ime:"0216 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030217",ime:"0217 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030218",ime:"0218 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030219",ime:"0219 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"08030220",ime:"0220 Виброплоча прикачна",kat:"Виброплочи",cena:10.23},
-  {kod:"080211",ime:"0811 Трамбовка ВТ 65/4 101540486315",kat:"Трамбовки",cena:5.79},
-  {kod:"080212",ime:"0812 Трамбовка ВТ 65/4 101540489088",kat:"Трамбовки",cena:5.79},
-  {kod:"080219",ime:"0819 Трамбовка ВТ 65/4 101540511477",kat:"Трамбовки",cena:5.79},
-  {kod:"080225",ime:"0825 Трамбовка ВТ 65/4 101540516772",kat:"Трамбовки",cena:5.79},
-  {kod:"080127",ime:"0827 Виброплоча AVH 7010 149584",kat:"Виброплочи",cena:12.17},
-  {kod:"080230",ime:"0830 Трамбовка ВТ 65/4 101540531383",kat:"Трамбовки",cena:5.79},
-  {kod:"080136",ime:"0836 Виброплоча AVH 7010 152213",kat:"Виброплочи",cena:12.17},
-  {kod:"080138",ime:"0838 Виброплоча AVH 7010 153706",kat:"Виброплочи",cena:12.17},
-  {kod:"080240",ime:"0840 Трамбовка ВТ 65/4 101540532119",kat:"Трамбовки",cena:5.79},
-  {kod:"080241",ime:"0841 Трамбовка ВТ 65/4 101540532248",kat:"Трамбовки",cena:5.79},
-  {kod:"080243",ime:"0843 Трамбовка ВТ 65/4 101540533866",kat:"Трамбовки",cena:5.79},
-  {kod:"080246",ime:"0846 Трамбовка ВТ 65/4 101540534374",kat:"Трамбовки",cena:5.79},
-  {kod:"080250",ime:"0850 Трамбовка ВТ 65/4 101540534535",kat:"Трамбовки",cena:5.79},
-  {kod:"080152",ime:"0852 Виброплоча AVH 7010 165343",kat:"Виброплочи",cena:12.17},
-  {kod:"080253",ime:"0853 Трамбовка ВТ 65/4 101540534534",kat:"Трамбовки",cena:5.79},
-  {kod:"080254",ime:"0854 Трамбовка ВТ 65/4 101540534809",kat:"Трамбовки",cena:5.79},
-  {kod:"080257",ime:"0857 Трамбовка ВТ 65/4 101540561690",kat:"Трамбовки",cena:5.79},
-  {kod:"080260",ime:"0860 Трамбовка ВТ 65/4 101540567916",kat:"Трамбовки",cena:5.79},
-  {kod:"080261",ime:"0861 Трамбовка ВТ 65/4 101540568003",kat:"Трамбовки",cena:5.79},
-  {kod:"080271",ime:"0871 Трамбовка ВТ 65 101541325526",kat:"Трамбовки",cena:5.79},
-  {kod:"080272",ime:"0872 Трамбовка ВТ 65 101541325527",kat:"Трамбовки",cena:5.79},
-  {kod:"080173",ime:"0873 Виброплоча CR 9 7104857",kat:"Виброплочи",cena:12.17},
-  {kod:"080284",ime:"0875 Виброплоча CP60",kat:"Виброплочи",cena:5.79},
-  {kod:"080277",ime:"0876 Трамбовка ВТ 65 101541363117",kat:"Трамбовки",cena:5.79},
-  {kod:"080177",ime:"0879 Виброплоча CR 9 20032619",kat:"Виброплочи",cena:12.17},
-  {kod:"080273",ime:"0881 Трамбовка ВТ 65 101541377407",kat:"Трамбовки",cena:5.79},
-  {kod:"080274",ime:"0882 Трамбовка ВТ 65 101541379645",kat:"Трамбовки",cena:5.79},
-  {kod:"080275",ime:"0883 Трамбовка ВТ 65 101541379646",kat:"Трамбовки",cena:5.79},
-  {kod:"080278",ime:"0884 Трамбовка ВТ 65 101541391512",kat:"Трамбовки",cena:5.79},
-  {kod:"080279",ime:"0885 Трамбовка ВТ 65 101541391511",kat:"Трамбовки",cena:5.79},
-  {kod:"080276",ime:"0887 Трамбовка ВТ 65 101541391500",kat:"Трамбовки",cena:5.79},
-  {kod:"080281",ime:"0888 Трамбовка ВТ 65 101541391557",kat:"Трамбовки",cena:5.79},
-  {kod:"080282",ime:"0889 Трамбовка ВТ 65 101541391558",kat:"Трамбовки",cena:5.79},
-  {kod:"080283",ime:"0890 Трамбовка ВТ 65 101541391559",kat:"Трамбовки",cena:5.79},
-  {kod:"080285",ime:"0891 Виброплоча CF2A hd 20052883",kat:"Виброплочи",cena:5.79},
-  {kod:"080286",ime:"0892 Виброплоча CF2A hd 20052878",kat:"Виброплочи",cena:5.79},
-  {kod:"080287",ime:"0893 Трамбовка ВТ 65 101541556677",kat:"Трамбовки",cena:5.79},
-  {kod:"080288",ime:"0894 Трамбовка ВТ 65 101541556678",kat:"Трамбовки",cena:5.79},
-  {kod:"080289",ime:"0895 Трамбовка ВТ 65 101541556679",kat:"Трамбовки",cena:5.79},
-  {kod:"080290",ime:"0896 Трамбовка ВТ 65 10154556684",kat:"Трамбовки",cena:5.79},
-  {kod:"0818",ime:"0818 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0831",ime:"0831 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0832",ime:"0832 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0833",ime:"0833 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0834",ime:"0834 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0835",ime:"0835 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0839",ime:"0839 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0845",ime:"0845 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0848",ime:"0848 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0849",ime:"0849 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0886",ime:"0886 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  {kod:"0880",ime:"0880 Трамбовка ВТ 65/4",kat:"Трамбовки",cena:5.79},
-  // ФРЕЗИ
-  {kod:"08040209",ime:"0209 Фреза хидравлична за багер",kat:"Фрези",cena:27.13},
-  {kod:"08040221",ime:"0221 Фреза хидравлична за багер",kat:"Фрези",cena:27.13},
-  // КОМПРЕСОРИ
-  {kod:"060101",ime:"0601 Компресор VRK 140 66",kat:"Компресори",cena:8.54},
-  {kod:"060102",ime:"0602 Компресор VRK 140",kat:"Компресори",cena:8.54},
-  {kod:"060104",ime:"0604 Компресор VRK 140 940195",kat:"Компресори",cena:8.54},
-  {kod:"060105",ime:"0605 Компресор VRK 140 19766",kat:"Компресори",cena:8.54},
-  {kod:"060108",ime:"0608 Компресор VRK 140 0065/036041",kat:"Компресори",cena:8.54},
-  {kod:"060111",ime:"0611 Компресор VRK 150 20545",kat:"Компресори",cena:8.54},
-  {kod:"060113",ime:"0613 Компресор VRK 150 23360",kat:"Компресори",cena:8.54},
-  {kod:"060114",ime:"0614 Компресор VRK 150 23359",kat:"Компресори",cena:8.54},
-  {kod:"060116",ime:"0616 Компресор VRK 150 23478",kat:"Компресори",cena:8.54},
-  {kod:"060117",ime:"0617 Компресор VRK 150 K40331",kat:"Компресори",cena:8.54},
-  {kod:"060119",ime:"0619 Компресор VRK 150 КА0759",kat:"Компресори",cena:8.54},
-  {kod:"060122",ime:"0622 Компресор VRK 150 036040",kat:"Компресори",cena:8.54},
-  {kod:"060123",ime:"0623 Компресор PB 82 99666",kat:"Компресори",cena:8.54},
-  {kod:"060124",ime:"0624 Компресор PB 82 99667",kat:"Компресори",cena:8.54},
-  {kod:"060125",ime:"0625 Компресор PB 82 99668",kat:"Компресори",cena:8.54},
-  {kod:"060126",ime:"0626 Компресор PB 82 99818",kat:"Компресори",cena:8.54},
-  // ХИДРАВЛИЧНИ СТАНЦИИ
-  {kod:"0706",ime:"0706 Хидравлична станция",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0711",ime:"0711 Хидравлична станция HPP09 175071",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0712",ime:"0712 Хидравлична станция LP 8 195720",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0713",ime:"0713 Хидравлична станция HPP09 48265",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0715",ime:"0715 Хидравлична станция HPP09 60146",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0716",ime:"0716 Хидравлична станция HPP09 68317",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0719",ime:"0719 Хидравлична станция LP 8 73197",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0720",ime:"0720 Хидравлична станция HPP09 73187",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0721",ime:"0721 Хидравлична станция LP 8 73167",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0722",ime:"0722 Хидравлична станция LP 8 74417",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0724",ime:"0724 Хидравлична станция LP 8 80668",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0725",ime:"0725 Хидравлична станция LP 8 80688",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0727",ime:"0727 Хидравлична станция LP 8 84633",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0728",ime:"0728 Хидравлична станция HPP09 84623",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0729",ime:"0729 Хидравлична станция LP 9-20Р 74337",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0730",ime:"0730 Хидравлична станция LP 9-20Р 80618",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0732",ime:"0732 Хидравлична станция HPP09 7583",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0734",ime:"0734 Хидравлична станция HPP09 7578",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0735",ime:"0735 Хидравлична станция HPP09 8511",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0737",ime:"0737 Хидравлична станция HPP09 12463",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0738",ime:"0738 Хидравлична станция HPP09 12465",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0739",ime:"0739 Хидравлична станция HPP09 12476",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0723",ime:"0723 Хидравлична станция LP 8 80678",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0741",ime:"0741 Хидравлична станция Atlas Copco LP 9-20P",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0740",ime:"0740 Хидравлична станция Atlas Copco LP 9-20Р",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0742",ime:"0742 Хидравлична станция Atlas Copco LP 9-20Р",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0743",ime:"0743 Хидравлична станция Atlas Copco LP 9-20Р",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0744",ime:"0744 Хидравлична станция Atlas Copco LP 9-20Р",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0745",ime:"0745 Хидравлична станция Atlas Copco LP 9-20Р",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0746",ime:"0746 Хидравлична станция Atlas Copco LP 9-20Р",kat:"Хидравлични станции",cena:6.89},
-  {kod:"0747",ime:"0747 Хидравлична станция Atlas Copco LP 9-20Р",kat:"Хидравлични станции",cena:6.89},
-  // АСФАЛТОРЕЗАЧКИ
-  {kod:"0910",ime:"0910 Асфалторезачка FS 170 1701133",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0920",ime:"0920 Асфалторезачка FS 170 1721144",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0937",ime:"0937 Асфалторезачка моторна FS 175 08300181",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0938",ime:"0938 Асфалторезачка TS 700 187938567",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0940",ime:"0940 Асфалторезачка FS 175 8300280",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0944",ime:"0944 Асфалторезачка Седима CF 13.3 B",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0945",ime:"0945 Асфалторезачка Седима CF 13.3 B",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0946",ime:"0946 Асфалторезачка Седима CF 13.3 B",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0947",ime:"0947 Асфалторезачка Седима CF 13.3 B",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0948",ime:"0948 Асфалторезачка Седима CF 13.3 B",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0949",ime:"0949 Асфалторезачка Седима CF 13.3 B",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0924",ime:"0924 Асфалторезачка Гьолц 1721151",kat:"Асфалторезачки",cena:6.20},
-  {kod:"0939",ime:"0939 Асфалторезачка Гьолц 8300274",kat:"Асфалторезачки",cena:6.20},
-  // ГЕНЕРАТОРИ
-  {kod:"1105",ime:"1105 Генератор трифазен 10 kW",kat:"Генератори",cena:6.87},
-  {kod:"1108",ime:"1108 Генератор монофазен 8 kW",kat:"Генератори",cena:6.87},
-  {kod:"1109",ime:"1109 Генератор монофазен 8 kW 0333302102",kat:"Генератори",cena:6.87},
-  {kod:"1111",ime:"1111 Генератор монофазен Geko 2,4 kW",kat:"Генератори",cena:6.87},
-  {kod:"1112",ime:"1112 Генератор монофазен Geko 2,4 kW",kat:"Генератори",cena:6.87},
-  {kod:"1114",ime:"1114 Генератор монофазен 10 kW 6101111",kat:"Генератори",cena:6.87},
-  {kod:"1117",ime:"1117 Генератор монофазен 4 kW EZDY-8203327",kat:"Генератори",cena:6.87},
-  {kod:"1118",ime:"1118 Генератор монофазен 10 kW 215876",kat:"Генератори",cena:6.87},
-  {kod:"1121",ime:"1121 Генератор монофазен 4278",kat:"Генератори",cena:6.87},
-  {kod:"1125",ime:"1125 Генератор монофазен S 20 W (5,6 kW) 284055",kat:"Генератори",cena:6.87},
-  {kod:"1129",ime:"1129 Генератор монофазен Perform 6500 260861S",kat:"Генератори",cena:6.87},
-  {kod:"1133",ime:"1133 Генератор монофазен Perform 6500 79045468-001",kat:"Генератори",cena:6.87},
-  {kod:"1134",ime:"1134 Генератор монофазен Perform 6500 79045468-003",kat:"Генератори",cena:6.87},
-  {kod:"1135",ime:"1135 Генератор монофазен Perform 6500 79045475-018",kat:"Генератори",cena:6.87},
-  {kod:"1137",ime:"1137 Генератор монофазен Perform 6500 87071894-022",kat:"Генератори",cena:6.87},
-  {kod:"1138",ime:"1138 Генератор монофазен Perform 6500 87071894-030",kat:"Генератори",cena:6.87},
-  {kod:"1140",ime:"1140 Генератор заваръчен трифазен WELDARC 220T 87699701-002",kat:"Генератори",cena:6.87},
-  {kod:"1143",ime:"1143 Генератор монофазен KOHLER Perform 3000",kat:"Генератори",cena:6.87},
-  {kod:"1144",ime:"1144 Генератор монофазен KOHLER Perform 6500",kat:"Генератори",cena:6.87},
-  {kod:"1145",ime:"1145 Генератор монофазен KOHLER Perform 6500",kat:"Генератори",cena:6.87},
-  {kod:"1146",ime:"1146 Генератор монофазен KOHLER Perform 6500",kat:"Генератори",cena:6.87},
-  {kod:"1147",ime:"1147 Генератор монофазен EUROPOWER EP3300",kat:"Генератори",cena:6.87},
-  // ХИДРАВЛИЧНИ ЧУКОВЕ
-  {kod:"130215",ime:"1315 Хидравличен чук DM 270 090227493 баг. товарач",kat:"Хидравлични чукове",cena:11.25},
-  {kod:"130317",ime:"1317 Хидравличен чук F 19 2520 Hunday 210/Komatsu 180",kat:"Хидравлични чукове",cena:26.58},
-  {kod:"130218",ime:"1318 Хидравличен чук F 6 баг. товарач",kat:"Хидравлични чукове",cena:11.25},
-  {kod:"130219",ime:"1319 Хидравличен чук F 6 6119 баг. товарач",kat:"Хидравлични чукове",cena:11.25},
-  {kod:"130220",ime:"1320 Хидравличен чук F 6 5663 баг. товарач",kat:"Хидравлични чукове",cena:11.25},
-  {kod:"130325",ime:"1325 Хидравличен чук F 19 3529 Hunday 210/Komatsu 180",kat:"Хидравлични чукове",cena:26.58},
-  {kod:"130226",ime:"1326 Хидравличен чук SB 152 0421 JCB 8030",kat:"Хидравлични чукове",cena:6.03},
-  {kod:"130427",ime:"1327 Хидравличен чук HB 2200 3736 Komatsu 350",kat:"Хидравлични чукове",cena:40.46},
-  {kod:"130231",ime:"1331 Хидравличен чук SB 152 3431 JCB 8030",kat:"Хидравлични чукове",cena:6.03},
-  {kod:"130232",ime:"1332 Хидравличен чук SB 302 BES 023673 баг. товарач",kat:"Хидравлични чукове",cena:11.25},
-  {kod:"130237",ime:"1337 Хидравличен чук M5 BT05A0314 баг. товарач",kat:"Хидравлични чукове",cena:11.25},
-  {kod:"130239",ime:"1340 Хидравличен чук EPIROC MB 750 Hyundai 140",kat:"Хидравлични чукове",cena:15.96},
-  {kod:"130240",ime:"1342 Хидравличен чук KOMATSU JMHB130-1 53830 Hyundai 140",kat:"Хидравлични чукове",cena:15.96},
-  // ЗАВАРЪЧНИ МАШИНИ
-  {kod:"2005",ime:"2005 Заваръчна машина 4900/Ф315 21SV49S10133",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2006",ime:"2006 Заваръчна машина 4600/Ф250 09SV46S10181",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2009",ime:"2009 Заваръчна машина 4900/Ф315 21SV49N10325",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2011",ime:"2011 Заваръчна машина 4900/Ф315 0307376",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2012",ime:"2012 Заваръчна машина 4900/Ф315 06070418-котлон",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2013",ime:"2013 Заваръчна машина 4600/Ф250 07080596",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2014",ime:"2014 Заваръчна машина HST 630 09557056",kat:"Заваръчни машини",cena:26.80},
-  {kod:"2015",ime:"2015 Заваръчна машина HST 160 R 10442151",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2026",ime:"2018 Заваръчна машина HST 315 R 13442144",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2019",ime:"2019 Заваръчна машина 4900/Ф315 0607-0411",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2020",ime:"2020 Заваръчна машина 4400/Ф160 11140534",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2021",ime:"2021 Заваръчна машина 4600/Ф250 05171213",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2031",ime:"2022 Заваръчна машина Видос 4600/ф225",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2032",ime:"2023 Заваръчна машина Видос 4900/Ф315",kat:"Заваръчни машини",cena:12.27},
-  {kod:"2029",ime:"2024 Заваръчна машина 5100/Ф450",kat:"Заваръчни машини",cena:21.42},
-  {kod:"2001",ime:"2001 Заваръчна машина Т 500",kat:"Заваръчни машини",cena:21.42},
-  // МАШИНИ ЗА ЕЛ. МУФИ
-  {kod:"2110",ime:"2110 Машина за ел. муфи HST 300 10220179",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2112",ime:"2112 Машина за ел. муфи basic print FR 1267263",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2113",ime:"2113 Машина за ел. муфи HST 300 16220237",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2114",ime:"2114 Машина за ел. муфи HST 300 16220238",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2115",ime:"2115 Машина за ел. муфи print eco FR 1910077",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2117",ime:"2117 Машина за ел. муфи HST 300 20200114",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2118",ime:"2118 Машина за ел. муфи Фриамат FR 2110186",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2119",ime:"2119 Машина за ел. муфи Фриамат FR 2110313",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2120",ime:"2120 Машина за ел. муфи Фриамат FR 2110441",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2123",ime:"2123 Машина за ел. муфи Хюрнер 25200121",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2124",ime:"2124 Машина за ел. муфи Фриамат FR 611124",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2125",ime:"2125 Машина за ел. муфи Фриамат FR 2510639",kat:"Машини за ел. муфи",cena:8.54},
-  {kod:"2121",ime:"2121 Машина за ел. муфи Фриамат FR 2110219",kat:"Машини за ел. муфи",cena:8.54},
-  // ПРОБИВНИ МАШИНИ
-  {kod:"22012855/1",ime:"2855/1 Пробивна машина Хилти",kat:"Пробивни машини",cena:10.00},
-  // УКРЕПВАЩИ СИСТЕМИ
-  {kod:"3428",ime:"3401 Укрепваща с-ма Крингс KS 100 4х2.5",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3402",ime:"3402 Укрепваща с-ма Крингс KS 100 4х2.5",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3404",ime:"3404 Укрепваща с-ма 3,5x2,4",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3407",ime:"3407 Укрепваща с-ма Крингс KS 100 4х2.5",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3408",ime:"3408 Укрепваща с-ма Крингс KS 100 4х2.5",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3409",ime:"3409 Укрепваща с-ма 3,5x2,4",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3410",ime:"3410 Укрепваща с-ма 3,5x2,4",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3411",ime:"3411 Укрепваща с-ма SBH 750",kat:"Укрепващи системи",cena:42.25},
-  {kod:"3412",ime:"3412 Укрепваща с-ма 3,5x2,4",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3413",ime:"3413 Укрепваща с-ма 3,5x2,4",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3414",ime:"3414 Укрепваща с-ма 3,5x2,4",kat:"Укрепващи системи",cena:7.22},
-  {kod:"3418",ime:"3418 Укрепваща с-ма 3,5x1,5",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3419",ime:"3419 Укрепваща с-ма 3,5x1,5",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3420",ime:"3420 Укрепваща с-ма 3,5x1,5",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3421",ime:"3421 Укрепваща с-ма 3,5x1,5",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3422",ime:"3422 Укрепваща с-ма Крингс 2.0x2.0",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3423",ime:"3423 Укрепваща с-ма Крингс KS 100 4х1.3",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3424",ime:"3424 Укрепваща с-ма Крингс KS 100 4х1.3",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3425",ime:"3425 Укрепваща с-ма Крингс 2.0x2.0",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3426",ime:"3426 Укрепваща с-ма Крингс 2.0x2.0",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3427",ime:"3427 Укрепваща с-ма Крингс 2.0x2.0",kat:"Укрепващи системи",cena:5.17},
-  {kod:"3437",ime:"3437 Укрепваща с-ма SBH 750",kat:"Укрепващи системи",cena:42.25},
-  {kod:"3438",ime:"3438 Укрепваща с-ма 3,5х2,4",kat:"Укрепващи системи",cena:7.22},
-  // ГРУНДОМАТИ
-  {kod:"6531",ime:"55-3 Грундомат 55",kat:"Грундомати",cena:19.37},
-  {kod:"6504",ime:"65-1 Грундомат 65 Р",kat:"Грундомати",cena:19.37},
-  {kod:"6505",ime:"65-10 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6506",ime:"65-11 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6507",ime:"65-12 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6508",ime:"65-13 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6526",ime:"65-15 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6525",ime:"65-2 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6510",ime:"65-3 Грундомат 65 Р",kat:"Грундомати",cena:19.37},
-  {kod:"6530",ime:"65-4 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6511",ime:"65-5 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6512",ime:"65-6 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6529",ime:"65-8 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6514",ime:"65-9 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6517",ime:"75-2 Грундомат 75 Z",kat:"Грундомати",cena:19.37},
-  {kod:"6518",ime:"75-3 Грундомат 75",kat:"Грундомати",cena:19.37},
-  {kod:"6519",ime:"75-4 Грундомат 75 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6520",ime:"75-5 Грундомат 75 РК",kat:"Грундомати",cena:19.37},
-  {kod:"6528",ime:"75-6 Грундомат 75 РК",kat:"Грундомати",cena:19.37},
-  {kod:"55-4",ime:"55-4 Грундомат 55",kat:"Грундомати",cena:19.37},
-  {kod:"65-14",ime:"65-14 Грундомат 65 РК",kat:"Грундомати",cena:19.37},
-  {kod:"75-7",ime:"75-7 Грундомат 75 РК",kat:"Грундомати",cena:19.37},
-  // БАГЕРИ
-  {kod:"040444",ime:"JCB 3 CX 14MFWA C 13071",kat:"Багери",cena:208.21},
-  {kod:"040446",ime:"JCB 3 CX 14MFWA C 15449",kat:"Багери",cena:208.21},
-  {kod:"040447",ime:"JCB 3 CX 14MFWA C 15450",kat:"Багери",cena:208.21},
-  {kod:"040450",ime:"JCB 3 CX 14MFWA C 15906",kat:"Багери",cena:208.21},
-  {kod:"040448",ime:"JCB 3 CX 14MFWA C 15907",kat:"Багери",cena:208.21},
-  {kod:"040449",ime:"JCB 3 CX 14MFWA C 15908",kat:"Багери",cena:208.21},
-  {kod:"040451",ime:"JCB 3 CX 14MFWA C 17212",kat:"Багери",cena:208.21},
-  {kod:"040452",ime:"JCB 3 CX 14MFWA C 17213",kat:"Багери",cena:208.21},
-  {kod:"040453",ime:"JCB 3 CX 14MFWA C 17484",kat:"Багери",cena:208.21},
-  {kod:"040454",ime:"JCB 3 CX 14MFWA C 17485",kat:"Багери",cena:208.21},
-  {kod:"040457",ime:"JCB 3 CX 14H5WA C 19341",kat:"Багери",cena:208.21},
-  {kod:"040456",ime:"JCB 3 CX 14H5WA C 19342",kat:"Багери",cena:208.21},
-  {kod:"040458",ime:"JCB 3 CX 14H5WA C 19687",kat:"Багери",cena:208.21},
-  {kod:"040459",ime:"JCB 3 CX 14H5WA C 19688",kat:"Багери",cena:208.21},
-  {kod:"040460",ime:"JCB 3 CX 23H54CR C 22925",kat:"Багери",cena:208.21},
-  {kod:"040461",ime:"JCB 3 CX 23H54AR C 22926",kat:"Багери",cena:208.21},
-  {kod:"040412",ime:"JCB 3 CX SM С 07477",kat:"Багери",cena:208.21},
-  {kod:"040413",ime:"JCB 3 CX SM С 09228",kat:"Багери",cena:208.21},
-  {kod:"040441",ime:"JCB 3 CX SM С 10118",kat:"Багери",cena:208.21},
-  {kod:"040442",ime:"JCB 3 CX SM С 10119",kat:"Багери",cena:208.21},
-  {kod:"040414",ime:"JCB 3 CX SM С 10201",kat:"Багери",cena:208.21},
-  {kod:"040415",ime:"JCB 3 CX SM С 10202",kat:"Багери",cena:208.21},
-  {kod:"040606",ime:"JCB 8030 ZTS С 04826",kat:"Багери",cena:159.94},
-  {kod:"040601",ime:"JCB 8035 ZTS С 11226",kat:"Багери",cena:159.94},
-  {kod:"040462",ime:"Sany VF1804/SW115 С 20180",kat:"Багери",cena:180.80},
-  {kod:"040533",ime:"Гел SL 4640 С 07245",kat:"Багери",cena:146.56},
-  {kod:"040929",ime:"Каналокопател Т 655 III С 04936",kat:"Багери",cena:644.86},
-  {kod:"040407",ime:"Катерпилар 428 E С 06396",kat:"Багери",cena:208.21},
-  {kod:"040408",ime:"Катерпилар 428 E С 06397",kat:"Багери",cena:208.21},
-  {kod:"040143",ime:"Комацу PC 350 NL-8 С 03190",kat:"Багери",cena:475.23},
-  {kod:"040123",ime:"Комацу PC 350 NL-8 С 03475",kat:"Багери",cena:475.23},
-  {kod:"040318",ime:"Комацу PW 180-7E0 С 02303",kat:"Багери",cena:285.81},
-  {kod:"040455",ime:"Комацу WA 100 M-8 C 18757",kat:"Багери",cena:180.80},
-  {kod:"040402",ime:"Комацу WB 93 R-5 С 01937",kat:"Багери",cena:208.21},
-  {kod:"0501",ime:"Ставострои ВВ 100 С 03588",kat:"Багери",cena:241.00},
-  {kod:"040254",ime:"Хюндай HX 145 LCR C 13385",kat:"Багери",cena:262.15},
-  {kod:"040255",ime:"Хюндай HX 145 LCR C 17286",kat:"Багери",cena:262.15},
-  {kod:"040256",ime:"Хюндай HX 145 LCR C 18836",kat:"Багери",cena:262.15},
-  {kod:"040226",ime:"Хюндай R 140 LC - 7 С 03478",kat:"Багери",cena:262.15},
-  {kod:"041020",ime:"Хюндай R 210 LC - 7 С 03201",kat:"Багери",cena:298.39},
-  {kod:"040238",ime:"Хюндай R145 LCR - 9A С 10699",kat:"Багери",cena:262.15},
-  {kod:"041034",ime:"Хюндай R220 LC - 9A С 08663",kat:"Багери",cena:298.39},
-];
+// Вграденият каталог с цени е премахнат: сайтът е публичен и цените се виждаха в кода.
+// Каталогът се зарежда само след вход, през proxy функцията (действие „catalog“).
+const MACHINES_DEFAULT = [];
 
-// Активен каталог — зарежда се от Supabase при вход; fallback = MACHINES_DEFAULT
+// Активен каталог — зарежда се при вход през proxy функцията.
+// CATALOG_ALL е целият каталог; MACHINES е видимата част (за зрителя — само неговите заети машини).
+let CATALOG_ALL = MACHINES_DEFAULT.slice();
 let MACHINES = MACHINES_DEFAULT.slice();
 
 async function loadMachinesCatalog() {
   try {
-    const { data, error } = await supabaseClient
-      .from('machinery_catalog')
-      .select('kod, ime, kat, cena')
-      .order('kat').order('kod');
-    if (error) throw error;
-    if (data && data.length > 0) {
-      MACHINES = data;
-      console.log('[CATALOG] Заредени ' + data.length + ' машини от Supabase.');
-    } else {
-      MACHINES = MACHINES_DEFAULT.slice();
-      console.log('[CATALOG] Таблицата е празна, използва се вграден каталог (' + MACHINES.length + ').');
-    }
+    const { ok, text } = await callProxy('catalog', {});
+    if (!ok) throw new Error('отказ от сървъра');
+    const data = (JSON.parse(text).data) || [];
+    CATALOG_ALL = data;
+    console.log('[CATALOG] Заредени ' + data.length + ' машини.');
+    if (!data.length) showToast('Каталогът с машини е празен.', true);
   } catch(e) {
-    MACHINES = MACHINES_DEFAULT.slice();
-    console.warn('[CATALOG] Грешка при зареждане, използва се вграден каталог:', e.message);
+    CATALOG_ALL = MACHINES_DEFAULT.slice();
+    console.warn('[CATALOG] Грешка при зареждане:', e.message);
+    showToast('Каталогът с машини не можа да се зареди. Опитайте отново (Ctrl+F5).', true);
   }
+  applyViewerScope();
   refreshKategoriiFromMachines();
+}
+
+// Зрителят („Преглед“) вижда само машините, заети в неговото направление.
+// Записите от SharePoint идват филтрирани от сървъра; каталогът е общ, затова тук
+// оставяме само машините, които са заети в направлението на зрителя.
+function applyViewerScope() {
+  MACHINES = currentRole === 'viewer'
+    ? CATALOG_ALL.filter(m => spMap[m.kod])
+    : CATALOG_ALL.slice();
 }
 
 function refreshKategoriiFromMachines() {
@@ -1528,22 +1305,27 @@ function updateStats() {
   });
 }
 
+let loadGen = 0; // увеличава се при изход, за да не се покажат закъснели данни от предишния потребител
+
 async function loadFromSharePoint() {
+  const myGen = loadGen;
   document.getElementById('table-container').innerHTML = '<div class="loading"><span class="spinner"></span>Зареждане от SharePoint...</div>';
   try {
     console.log('[DEBUG] Извиква се callProxy read...');
     const result = await callProxy('read', {});
     console.log('[DEBUG] callProxy резултат:', result);
     console.log('[DEBUG] result.text:', result.text);
-    const { status: readStatus, text } = result;
+    const { ok: readOk, status: readStatus, text } = result;
     console.log('[READ] status:', readStatus, 'body:', text);
+    if (myGen !== loadGen) return; // потребителят е излязъл междувременно
     if (!text || text.trim() === '') throw new Error('Празен отговор от прокси');
     const data = JSON.parse(text);
+    if (!readOk) throw new Error((data && data.error) || ('HTTP ' + readStatus));
     if (Array.isArray(data)) spData = data;
     else if (Array.isArray(data.value)) spData = data.value;
     else if (data.body && Array.isArray(data.body)) spData = data.body;
     else if (data.body && Array.isArray(data.body.value)) spData = data.body.value;
-    else spData = [];
+    else throw new Error('Непознат формат на данните');
     console.log('[READ] заети машини (записи в SP):', spData.length);
   } catch(e) {
     console.error('[READ] error:', e);
@@ -1551,6 +1333,8 @@ async function loadFromSharePoint() {
     return;
   }
   buildSpMap();
+  applyViewerScope();
+  refreshKategoriiFromMachines();
   refreshSuggestions();
   await loadConfirmations();
   renderTable();
@@ -1644,7 +1428,7 @@ let lastTableData = [];
 // Експорт на показаните в таблицата машини (само админи).
 // Първите 4 колони са във формата на „Импорт машини“; „Цена“ трябва да е ПРЕДИ „Цена при зачисляване“.
 function exportTableExcel() {
-  if (currentRole !== 'admin') return;
+  if (currentRole !== 'admin' && currentRole !== 'viewer') return;
   const rows = lastTableData || [];
   if (!rows.length) { showToast('Няма машини за експорт при текущите филтри.', true); return; }
   const data = [['Код WS', 'Наименование', 'Категория', 'Цена', 'Инв./ДН №', 'Статус', 'Цена при зачисляване', 'Направление', 'Приел', 'Местонахождение', 'Зачислена']];
@@ -1692,7 +1476,7 @@ function renderTable() {
     return (!q || hay.includes(q)) &&
            (!cat || m.kat === cat) &&
            (!st || status === st) &&
-           (!dir || spDir === dir);
+           (!dir || currentRole === 'viewer' || spDir === dir);
   });
 
   const sk = sortState.key, sd = sortState.dir;
@@ -1821,8 +1605,8 @@ function getPredal(item) {
 }
 
 function openHistory(kod) {
-  const m = MACHINES.find(x => x.kod === kod) || { kod: kod, ime: kod, kat: '' };
-  const dn = MACHINES.some(x => x.kod === kod) ? getMachineDN(m) : '—';
+  const m = CATALOG_ALL.find(x => x.kod === kod) || { kod: kod, ime: kod, kat: '' };
+  const dn = CATALOG_ALL.some(x => x.kod === kod) ? getMachineDN(m) : '—';
   const items = spData
     .filter(it => String(f(it, 'kod')) === String(kod) && f(it, 'dz'))
     .sort((a, b) => new Date(f(b, 'dz')) - new Date(f(a, 'dz')));
@@ -2323,7 +2107,7 @@ function buildImportPreview() {
     return false;
   }
   const existingMap = {};
-  MACHINES.forEach(m => { existingMap[m.kod] = m; });
+  CATALOG_ALL.forEach(m => { existingMap[m.kod] = m; });
 
   const kodCounts = {};
   importParsedData.forEach(row => {
@@ -2493,17 +2277,26 @@ async function confirmImport() {
 let reportRows = [];
 
 function openReportModal() {
-  if (currentRole !== 'admin') return;
+  if (currentRole !== 'admin' && currentRole !== 'viewer') return;
   const dirSel = document.getElementById('rep-dir');
   const katSel = document.getElementById('rep-kat');
-  dirSel.innerHTML = '<option value="">-- Всички --</option>';
   katSel.innerHTML = '<option value="">-- Всички --</option>';
-  NAPRAVLENIYA.forEach(d => { const o = document.createElement('option'); o.textContent = d; dirSel.appendChild(o); });
+  if (currentRole === 'viewer') {
+    // Зрителят: направлението е заключено на неговото
+    dirSel.innerHTML = '';
+    const o = document.createElement('option'); o.value = viewerDir; o.textContent = viewerDir; dirSel.appendChild(o);
+    dirSel.disabled = true;
+  } else {
+    dirSel.disabled = false;
+    dirSel.innerHTML = '<option value="">-- Всички --</option>';
+    NAPRAVLENIYA.forEach(d => { const o = document.createElement('option'); o.textContent = d; dirSel.appendChild(o); });
+  }
   Array.from(new Set(MACHINES.map(m => m.kat).concat(spData.map(i => normalizeReportKat(f(i, 'kat'), f(i, 'ime'))).filter(k => k && k !== '—')))).sort().forEach(k => { const o = document.createElement('option'); o.textContent = k; katSel.appendChild(o); });
   const today = new Date();
   const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
   document.getElementById('rep-start').value = firstDay.toISOString().split('T')[0];
   document.getElementById('rep-end').value = today.toISOString().split('T')[0];
+  ['rep-priel', 'rep-predal', 'rep-mesto'].forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('rep-summary').innerHTML = '';
   document.getElementById('rep-table-wrap').innerHTML = '';
   document.getElementById('rep-btn-excel').style.display = 'none';
@@ -2602,6 +2395,9 @@ function generateReport() {
   const endStr = document.getElementById('rep-end').value;
   const dirFilter = document.getElementById('rep-dir').value;
   const katFilter = document.getElementById('rep-kat').value;
+  const prielQ  = cleanSpaces(document.getElementById('rep-priel').value);
+  const predalQ = cleanSpaces(document.getElementById('rep-predal').value);
+  const mestoQ  = cleanSpaces(document.getElementById('rep-mesto').value);
   if (!startStr || !endStr) { showToast('Изберете начална и крайна дата!', true); return; }
   if (new Date(startStr) > new Date(endStr)) { showToast('Началната дата трябва да е преди крайната!', true); return; }
 
@@ -2609,9 +2405,15 @@ function generateReport() {
   spData.forEach(item => {
     const kod = f(item, 'kod');
     if (!kod) return;
-    const m = MACHINES.find(x => x.kod === kod) || { kod: kod, ime: String(f(item, 'ime') || kod), kat: normalizeReportKat(f(item, 'kat'), f(item, 'ime')), cena: parseFloat(f(item, 'cena')) || 0 };
-    if (dirFilter && f(item, 'dir') !== dirFilter) return;
+    const m = CATALOG_ALL.find(x => x.kod === kod) || { kod: kod, ime: String(f(item, 'ime') || kod), kat: normalizeReportKat(f(item, 'kat'), f(item, 'ime')), cena: parseFloat(f(item, 'cena')) || 0 };
+    if (dirFilter && currentRole !== 'viewer' && f(item, 'dir') !== dirFilter) return;
     if (katFilter && m.kat !== katFilter) return;
+    const prielV  = cleanSpaces(f(item, 'priel'));
+    const predalV = cleanSpaces(getPredal(item));
+    const mestoV  = cleanSpaces(f(item, 'mesto'));
+    if (!reportTextMatch(prielV, prielQ, true)) return;
+    if (!reportTextMatch(predalV, predalQ, true)) return;
+    if (!reportTextMatch(mestoV, mestoQ, false)) return;
     const dz = f(item, 'dz');
     if (!dz) return;
     const dot = Object.keys(item).find(k => k.startsWith(SP_DAT_OTCHISLYAVANE_PREFIX) && k !== SP_DAT_OTCHISLYAVANE_PREFIX && item[k]);
@@ -2627,6 +2429,9 @@ function generateReport() {
         kat: m.kat,
         ime: m.ime,
         kod: m.kod,
+        priel: prielV || '—',
+        mesto: mestoV || '—',
+        predal: predalV || '—',
         periodStart: sg.start.toLocaleDateString('bg-BG'),
         periodEnd: sg.end.toLocaleDateString('bg-BG'),
         days: sg.days,
@@ -2637,6 +2442,31 @@ function generateReport() {
   });
 
   renderReportTable();
+}
+
+// Филтър по част от текста, без значение от главни/малки букви.
+// За имена търси и в поправеното име (напр. „Евтим“ намира и стари записи „Ефтим Ефтимов“).
+function reportTextMatch(value, query, isName) {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  if (!value) return false;
+  if (value.toLowerCase().includes(q)) return true;
+  if (isName) {
+    const fixed = normalizeName(value);
+    if (fixed && fixed.toLowerCase().includes(q)) return true;
+    const fixedQ = normalizeName(query);
+    if (fixedQ && (value.toLowerCase().includes(fixedQ.toLowerCase()) || (fixed && fixed.toLowerCase().includes(fixedQ.toLowerCase())))) return true;
+  }
+  return false;
+}
+
+// Активните текстови филтри – за обобщението над таблицата (вижда се и в PDF)
+function reportActiveFilters() {
+  const parts = [];
+  const add = (label, id) => { const v = cleanSpaces(document.getElementById(id).value); if (v) parts.push(label + ': <b>' + escapeHtml(v) + '</b>'); };
+  add('Направление', 'rep-dir'); add('Категория', 'rep-kat');
+  add('Приел', 'rep-priel'); add('Предал', 'rep-predal'); add('Местонахождение', 'rep-mesto');
+  return parts.length ? ' &nbsp;|&nbsp; ' + parts.join(' &nbsp;|&nbsp; ') : '';
 }
 
 function renderReportTable() {
@@ -2662,6 +2492,7 @@ function renderReportTable() {
   let grandDays = 0, grandSuma = 0, grandMachines = reportRows.length;
   let html = '<table class="report-table"><thead><tr>' +
     '<th>Направление</th><th>Категория</th><th>Машина</th><th>Код</th>' +
+    '<th>Приел</th><th>Местонахождение</th><th>Предал</th>' +
     '<th>Период</th><th>Дни</th><th>Цена/ден (€)</th><th>Стойност (€)</th>' +
     '</tr></thead><tbody>';
 
@@ -2669,19 +2500,20 @@ function renderReportTable() {
     g.rows.forEach(r => {
       html += '<tr><td>' + escapeHtml(r.dir) + '</td><td>' + escapeHtml(r.kat) + '</td>' +
         '<td>' + escapeHtml(r.ime) + '</td><td>' + escapeHtml(r.kod) + '</td>' +
+        '<td>' + escapeHtml(r.priel) + '</td><td>' + escapeHtml(r.mesto) + '</td><td>' + escapeHtml(r.predal) + '</td>' +
         '<td>' + r.periodStart + ' – ' + r.periodEnd + '</td>' +
         '<td style="text-align:right;">' + r.days + '</td>' +
         '<td style="text-align:right;">' + r.cena.toFixed(2) + '</td>' +
         '<td style="text-align:right;font-weight:600;">' + r.suma.toFixed(2) + '</td></tr>';
     });
-    html += '<tr class="report-group-total"><td colspan="5">Общо — ' + escapeHtml(g.dir) + ' / ' + escapeHtml(g.kat) +
+    html += '<tr class="report-group-total"><td colspan="8">Общо — ' + escapeHtml(g.dir) + ' / ' + escapeHtml(g.kat) +
       ' (' + g.rows.length + ' машини)</td>' +
       '<td style="text-align:right;">' + g.days + '</td><td></td>' +
       '<td style="text-align:right;">' + g.suma.toFixed(2) + '</td></tr>';
     grandDays += g.days; grandSuma += g.suma;
   });
 
-  html += '<tr class="report-grand-total"><td colspan="5">ОБЩО ЗА ПЕРИОДА (' + grandMachines + ' машини)</td>' +
+  html += '<tr class="report-grand-total"><td colspan="8">ОБЩО ЗА ПЕРИОДА (' + grandMachines + ' машини)</td>' +
     '<td style="text-align:right;">' + grandDays + '</td><td></td>' +
     '<td style="text-align:right;">' + grandSuma.toFixed(2) + '</td></tr>';
   html += '</tbody></table>';
@@ -2690,7 +2522,7 @@ function renderReportTable() {
   summary.innerHTML = '<div class="import-summary" style="background:#f0f9ff;border-radius:8px;padding:10px 14px;font-size:13px;">' +
     'Период: <b>' + document.getElementById('rep-start').value + ' – ' + document.getElementById('rep-end').value + '</b> &nbsp;|&nbsp; ' +
     'Машини: <b>' + grandMachines + '</b> &nbsp;|&nbsp; Общо дни: <b>' + grandDays + '</b> &nbsp;|&nbsp; ' +
-    'Обща стойност: <b style="color:#0284c7;">' + grandSuma.toFixed(2) + ' €</b></div>';
+    'Обща стойност: <b style="color:#0284c7;">' + grandSuma.toFixed(2) + ' €</b>' + reportActiveFilters() + '</div>';
 
   document.getElementById('rep-btn-excel').style.display = 'inline-block';
   document.getElementById('rep-btn-pdf').style.display = 'inline-block';
@@ -2699,7 +2531,7 @@ function renderReportTable() {
 function exportReportExcel() {
   if (reportRows.length === 0) { showToast('Няма данни за износ!', true); return; }
   const wsData = [
-    ['Направление','Категория','Машина','Код','Период от','Период до','Дни','Цена/ден (€)','Стойност (€)']
+    ['Направление','Категория','Машина','Код','Приел','Местонахождение','Предал','Период от','Период до','Дни','Цена/ден (€)','Стойност (€)']
   ];
   const groups = {};
   reportRows.forEach(r => {
@@ -2709,15 +2541,15 @@ function exportReportExcel() {
   });
   let grandDays = 0, grandSuma = 0;
   Object.values(groups).sort((a,b) => a.dir.localeCompare(b.dir) || a.kat.localeCompare(b.kat)).forEach(g => {
-    g.rows.forEach(r => wsData.push([r.dir, r.kat, r.ime, r.kod, r.periodStart, r.periodEnd, r.days, r.cena, r.suma]));
-    wsData.push(['Общо — ' + g.dir + ' / ' + g.kat, '', '', '', '', '', g.days, '', g.suma]);
+    g.rows.forEach(r => wsData.push([r.dir, r.kat, r.ime, r.kod, r.priel, r.mesto, r.predal, r.periodStart, r.periodEnd, r.days, r.cena, r.suma]));
+    wsData.push(['Общо — ' + g.dir + ' / ' + g.kat, '', '', '', '', '', '', '', '', g.days, '', g.suma]);
     grandDays += g.days; grandSuma += g.suma;
   });
   wsData.push([]);
-  wsData.push(['ОБЩО ЗА ПЕРИОДА', '', '', '', '', '', grandDays, '', grandSuma]);
+  wsData.push(['ОБЩО ЗА ПЕРИОДА', '', '', '', '', '', '', '', '', grandDays, '', grandSuma]);
 
   const ws = XLSX.utils.aoa_to_sheet(wsData);
-  ws['!cols'] = [{wch:26},{wch:20},{wch:32},{wch:16},{wch:12},{wch:12},{wch:8},{wch:12},{wch:12}];
+  ws['!cols'] = [{wch:26},{wch:20},{wch:32},{wch:16},{wch:22},{wch:22},{wch:22},{wch:12},{wch:12},{wch:8},{wch:12},{wch:12}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Справка');
   const start = document.getElementById('rep-start').value;
