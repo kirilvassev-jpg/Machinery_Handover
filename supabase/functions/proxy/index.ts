@@ -112,6 +112,26 @@ function filterRowsByDir(raw: string, dir: string): string | null {
 
 const SP_KOD_FIELD = "OData__x041a__x043e__x0434_"; // SharePoint колона „Код“
 
+// Едно четене от SharePoint, споделено за кратко (15 сек) между заявките на зрителите,
+// за да не чете вход на зрител SharePoint два пъти (за таблицата и за кодовете на машините).
+let sharedRead: { text: Promise<string>; until: number } | null = null;
+function readFlowTextShared(): Promise<string> {
+  if (sharedRead && sharedRead.until > Date.now()) return sharedRead.text;
+  const entry = { text: readFlowText(), until: Infinity }; // докато чете, важи; 15 сек след края
+  sharedRead = entry;
+  entry.text.then(
+    () => { entry.until = Date.now() + 15000; },
+    () => { if (sharedRead === entry) sharedRead = null; },
+  );
+  return entry.text;
+}
+
+// След зачисляване/отчисляване зрителите трябва да видят новите данни веднага
+function invalidateViewerCaches() {
+  sharedRead = null;
+  kodCache.clear();
+}
+
 // Чете всички записи от SharePoint (Flow „Четене“) като текст
 async function readFlowText(): Promise<string> {
   const readUrl = Deno.env.get("FLOW_READ_URL");
@@ -132,7 +152,7 @@ function viewerKods(dir: string): Promise<Set<string>> {
   const c = kodCache.get(dir);
   if (c && c.until > Date.now()) return c.kods;
   const kods = (async () => {
-    const filtered = filterRowsByDir(await readFlowText(), dir);
+    const filtered = filterRowsByDir(await readFlowTextShared(), dir);
     if (filtered === null) throw new Error("Непознат формат на данните");
     const set = new Set<string>();
     for (const r of extractRows(JSON.parse(filtered)) ?? []) {
@@ -142,7 +162,8 @@ function viewerKods(dir: string): Promise<Set<string>> {
     return set;
   })();
   kodCache.set(dir, { kods, until: Date.now() + 2 * 60000 });
-  kods.catch(() => kodCache.delete(dir)); // при грешка не пазим неуспешния резултат
+  const entry = kodCache.get(dir);
+  kods.catch(() => { if (kodCache.get(dir) === entry) kodCache.delete(dir); }); // при грешка не пазим неуспешния резултат
   return kods;
 }
 
@@ -215,7 +236,15 @@ Deno.serve(async (req: Request) => {
     return json({ email: userEmail, ...adm, isViewer: !!viewerDir, napravlenie: viewerDir }, 200);
   }
 
-  // Каталог с машини – за всеки влязъл (вместо пряко четене с публичния ключ)
+  // Каталог, цени и потвърждения — само за администратори и зрители.
+  // Обикновен служител (или премахнат зрител) няма достъп до тях.
+  if ((action === "catalog" || action === "price-history" || action === "confirmations-list")
+      && !adm.isAdmin && !viewerDir) {
+    console.warn(`[proxy] ЗАБРАНЕНО (няма роля): ${userEmail} → ${action}`);
+    return json({ error: "Forbidden — нямате достъп до приложението" }, 403);
+  }
+
+  // Каталог с машини (вместо пряко четене с публичния ключ)
   // Зрителят получава само машините от своето направление.
   if (action === "catalog") {
     const { data, error } = await db.from("machinery_catalog")
@@ -231,7 +260,7 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // Списък с потвържденията – за всеки влязъл служител; зрителят вижда само своето направление
+  // Списък с потвържденията; зрителят вижда само своето направление
   if (action === "confirmations-list") {
     let q = db.from("machinery_confirmations")
       .select("id, machine_kod, machine_name, recipient_name, direction, confirmed, confirmed_at, created_at")
@@ -244,7 +273,7 @@ Deno.serve(async (req: Request) => {
     return json({ data: rows }, 200);
   }
 
-  // История на цените – за всеки влязъл (таксуване, справка, история на машината)
+  // История на цените (таксуване, справка, история на машината)
   if (action === "price-history") {
     const all: unknown[] = [];
     for (let from = 0; ; from += 1000) {
@@ -274,7 +303,7 @@ Deno.serve(async (req: Request) => {
       return json({ error: "Forbidden — акаунтът е само за преглед" }, 403);
     }
     try {
-      const filtered = filterRowsByDir(await readFlowText(), viewerDir);
+      const filtered = filterRowsByDir(await readFlowTextShared(), viewerDir);
       if (filtered === null) return json({ error: "Непознат формат на данните" }, 502);
       console.log(`[proxy] преглед: ${userEmail} → read (${viewerDir})`);
       return new Response(filtered, { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -317,8 +346,12 @@ Deno.serve(async (req: Request) => {
     }
     const { data, error } = await db.from("machinery_viewers")
       .select("email, napravlenie, created_at").order("napravlenie").order("email");
-    if (error) return json({ error: "Грешка при четене" }, 500);
-    return json({ data: data ?? [] }, 200);
+    if (error) {
+      // Промяната (ако има) вече е записана; не бива да се отчете като неуспешна
+      if (action !== "viewers-list") return json({ ok: true, data: null, warning: "Промяната е записана, но списъкът не се зареди" }, 200);
+      return json({ error: "Грешка при четене" }, 500);
+    }
+    return json({ ok: true, data: data ?? [] }, 200);
   }
 
   if (action === "confirmation-create") {
@@ -391,6 +424,7 @@ Deno.serve(async (req: Request) => {
     });
     const responseText = await flowRes.text();
     console.log(`[proxy] Power Automate → ${flowRes.status}`);
+    if (action !== "read" && flowRes.ok) invalidateViewerCaches();
     return new Response(responseText, { status: flowRes.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e) {
     console.error("[proxy] Грешка:", e);

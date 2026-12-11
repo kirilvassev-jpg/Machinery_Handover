@@ -540,6 +540,7 @@
       <p style="font-size:13px;color:#475569;margin-bottom:12px;">
         Акаунтите за преглед виждат само машините на своето направление (с цени, дни и суми) и справката.
         Не могат да зачисляват, отчисляват или да импортират. Промяната важи при следващото им влизане.
+        Въведете <b>основния служебен имейл</b> на човека (този, с който влиза в Outlook).
       </p>
       <div class="form-grid" style="margin-bottom:12px;">
         <div class="form-group">
@@ -929,7 +930,8 @@ async function getMsal() {
 let tokenInFlight = null;
 function getProxyToken() {
   if (!tokenInFlight) {
-    tokenInFlight = acquireProxyToken().finally(() => { tokenInFlight = null; });
+    const p = acquireProxyToken().finally(() => { if (tokenInFlight === p) tokenInFlight = null; });
+    tokenInFlight = p;
   }
   return tokenInFlight;
 }
@@ -1112,6 +1114,7 @@ async function doLogout() {
   const fd = document.getElementById('filter-dir');
   if (fd) { fd.disabled = false; fd.value = ''; }
   loadGen++;
+  tokenInFlight = null; // нов вход не бива да вземе пропуска на предишния потребител
   spData = []; spMap = {}; CATALOG_ALL = []; MACHINES = [];
   lastTableData = []; reportRows = []; PRICE_HISTORY = {};
   const fs = document.getElementById('filter-status');
@@ -2362,10 +2365,12 @@ let PRICE_HISTORY = {};      // kod -> [{ from: 'YYYY-MM-01', cena }] във в�
 let PRICE_HISTORY_OK = false;
 
 async function loadPriceHistory() {
+  const myGen = loadGen;
   PRICE_HISTORY_OK = false;
   const map = {};
   try {
     const { ok, text } = await callProxy('price-history', {});
+    if (myGen !== loadGen) return false; // потребителят е излязъл междувременно
     if (!ok) { console.warn('[PRICES] отказ'); return false; }
     const j = JSON.parse(text);
     (j.data || []).forEach(r => {
@@ -2448,6 +2453,12 @@ function generateReport() {
   const predalQ = cleanSpaces(document.getElementById('rep-predal').value);
   const mestoQ  = cleanSpaces(document.getElementById('rep-mesto').value);
   if (!startStr || !endStr) { showToast('Изберете начална и крайна дата!', true); return; }
+  if (!PRICE_HISTORY_OK) {
+    // Без историята на цените сумите биха били по старите цени → опитваме отново, иначе спираме
+    showToast('Историята на цените още не е заредена. Опитайте отново след няколко секунди.', true);
+    loadPriceHistory(); // презарежда във фонов режим; при следващото натискане справката ще тръгне
+    return;
+  }
   if (new Date(startStr) > new Date(endStr)) { showToast('Началната дата трябва да е преди крайната!', true); return; }
 
   reportRows = [];
@@ -2625,14 +2636,18 @@ function openViewersModal() {
 
 async function viewersCall(action, body) {
   const list = document.getElementById('vw-list');
+  const myGen = loadGen;
   try {
     const { ok, status, text } = await callProxy(action, body);
+    if (myGen !== loadGen) return false; // потребителят е излязъл междувременно
     let j = {};
     try { j = JSON.parse(text); } catch (e) { /* празен отговор */ }
     if (!ok) throw new Error(j.error || ('HTTP ' + status));
-    renderViewers(j.data || []);
+    if (j.data) renderViewers(j.data);
+    if (j.warning) { showToast(j.warning, true); return 'warning'; }
     return true;
   } catch (e) {
+    if (myGen !== loadGen) return false;
     showToast(e.message, true);
     if (action === 'viewers-list') list.innerHTML = '<div class="empty">Грешка: ' + escapeHtml(e.message) + '</div>';
     return false;
@@ -2670,12 +2685,13 @@ async function saveViewer() {
   btn.disabled = true;
   const ok = await viewersCall('viewers-save', { email, napravlenie });
   btn.disabled = false;
-  if (ok) { document.getElementById('vw-email').value = ''; showToast('Запазено: ' + email + ' → ' + napravlenie); }
+  if (ok) document.getElementById('vw-email').value = '';
+  if (ok === true) showToast('Запазено: ' + email + ' → ' + napravlenie);
 }
 
 async function deleteViewer(email) {
   if (!confirm('Да се премахне ли достъпът за преглед на ' + email + '?')) return;
-  if (await viewersCall('viewers-delete', { email })) showToast('Премахнат: ' + email);
+  if ((await viewersCall('viewers-delete', { email })) === true) showToast('Премахнат: ' + email);
 }
 
 

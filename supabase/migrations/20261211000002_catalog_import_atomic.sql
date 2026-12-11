@@ -22,6 +22,9 @@ begin
     raise exception 'Липсват машини за импорт';
   end if;
 
+  -- Само един импорт наведнъж (два едновременни пълни импорта не могат да се смесят)
+  perform pg_advisory_xact_lock(hashtext('machinery_catalog_import'));
+
   if p_mode = 'replace' then
     delete from public.machinery_catalog where kod is not null;
     insert into public.machinery_catalog (kod, ime, kat, cena, updated_at)
