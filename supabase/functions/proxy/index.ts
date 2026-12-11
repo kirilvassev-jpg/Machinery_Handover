@@ -117,10 +117,19 @@ const SP_KOD_FIELD = "OData__x041a__x043e__x0434_"; // SharePoint колона �
 let sharedRead: { text: Promise<string>; until: number } | null = null;
 function readFlowTextShared(): Promise<string> {
   if (sharedRead && sharedRead.until > Date.now()) return sharedRead.text;
-  const text = readFlowText();
-  sharedRead = { text, until: Date.now() + 15000 };
-  text.catch(() => { sharedRead = null; });
-  return text;
+  const entry = { text: readFlowText(), until: Infinity }; // докато чете, важи; 15 сек след края
+  sharedRead = entry;
+  entry.text.then(
+    () => { entry.until = Date.now() + 15000; },
+    () => { if (sharedRead === entry) sharedRead = null; },
+  );
+  return entry.text;
+}
+
+// След зачисляване/отчисляване зрителите трябва да видят новите данни веднага
+function invalidateViewerCaches() {
+  sharedRead = null;
+  kodCache.clear();
 }
 
 // Чете всички записи от SharePoint (Flow „Четене“) като текст
@@ -153,7 +162,8 @@ function viewerKods(dir: string): Promise<Set<string>> {
     return set;
   })();
   kodCache.set(dir, { kods, until: Date.now() + 2 * 60000 });
-  kods.catch(() => kodCache.delete(dir)); // при грешка не пазим неуспешния резултат
+  const entry = kodCache.get(dir);
+  kods.catch(() => { if (kodCache.get(dir) === entry) kodCache.delete(dir); }); // при грешка не пазим неуспешния резултат
   return kods;
 }
 
@@ -414,6 +424,7 @@ Deno.serve(async (req: Request) => {
     });
     const responseText = await flowRes.text();
     console.log(`[proxy] Power Automate → ${flowRes.status}`);
+    if (action !== "read" && flowRes.ok) invalidateViewerCaches();
     return new Response(responseText, { status: flowRes.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
   } catch (e) {
     console.error("[proxy] Грешка:", e);

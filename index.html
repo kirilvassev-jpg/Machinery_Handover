@@ -930,7 +930,8 @@ async function getMsal() {
 let tokenInFlight = null;
 function getProxyToken() {
   if (!tokenInFlight) {
-    tokenInFlight = acquireProxyToken().finally(() => { tokenInFlight = null; });
+    const p = acquireProxyToken().finally(() => { if (tokenInFlight === p) tokenInFlight = null; });
+    tokenInFlight = p;
   }
   return tokenInFlight;
 }
@@ -2364,10 +2365,12 @@ let PRICE_HISTORY = {};      // kod -> [{ from: 'YYYY-MM-01', cena }] във в�
 let PRICE_HISTORY_OK = false;
 
 async function loadPriceHistory() {
+  const myGen = loadGen;
   PRICE_HISTORY_OK = false;
   const map = {};
   try {
     const { ok, text } = await callProxy('price-history', {});
+    if (myGen !== loadGen) return false; // потребителят е излязъл междувременно
     if (!ok) { console.warn('[PRICES] отказ'); return false; }
     const j = JSON.parse(text);
     (j.data || []).forEach(r => {
@@ -2452,11 +2455,8 @@ function generateReport() {
   if (!startStr || !endStr) { showToast('Изберете начална и крайна дата!', true); return; }
   if (!PRICE_HISTORY_OK) {
     // Без историята на цените сумите биха били по старите цени → опитваме отново, иначе спираме
-    showToast('Историята на цените не е заредена. Опитвам отново...', true);
-    loadPriceHistory().then(okP => {
-      if (okP) generateReport();
-      else showToast('Справката не може да се изготви без историята на цените. Опитайте след малко (Ctrl+Shift+R).', true);
-    });
+    showToast('Историята на цените още не е заредена. Опитайте отново след няколко секунди.', true);
+    loadPriceHistory(); // презарежда във фонов режим; при следващото натискане справката ще тръгне
     return;
   }
   if (new Date(startStr) > new Date(endStr)) { showToast('Началната дата трябва да е преди крайната!', true); return; }
@@ -2644,7 +2644,7 @@ async function viewersCall(action, body) {
     try { j = JSON.parse(text); } catch (e) { /* празен отговор */ }
     if (!ok) throw new Error(j.error || ('HTTP ' + status));
     if (j.data) renderViewers(j.data);
-    if (j.warning) showToast(j.warning, true);
+    if (j.warning) { showToast(j.warning, true); return 'warning'; }
     return true;
   } catch (e) {
     if (myGen !== loadGen) return false;
@@ -2685,12 +2685,13 @@ async function saveViewer() {
   btn.disabled = true;
   const ok = await viewersCall('viewers-save', { email, napravlenie });
   btn.disabled = false;
-  if (ok) { document.getElementById('vw-email').value = ''; showToast('Запазено: ' + email + ' → ' + napravlenie); }
+  if (ok) document.getElementById('vw-email').value = '';
+  if (ok === true) showToast('Запазено: ' + email + ' → ' + napravlenie);
 }
 
 async function deleteViewer(email) {
   if (!confirm('Да се премахне ли достъпът за преглед на ' + email + '?')) return;
-  if (await viewersCall('viewers-delete', { email })) showToast('Премахнат: ' + email);
+  if ((await viewersCall('viewers-delete', { email })) === true) showToast('Премахнат: ' + email);
 }
 
 
