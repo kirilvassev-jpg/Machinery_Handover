@@ -975,9 +975,10 @@ async function loginWithMicrosoft() {
     currentRole = await checkAdminRole(email);
     document.getElementById('login-overlay').style.display = 'none';
     applyRoleUI();
-    await loadMachinesCatalog();
-    await loadPriceHistory();
-    loadFromSharePoint();
+    // Каталог, цени, записи от SharePoint и потвърждения тръгват едновременно
+    const catalogP = loadMachinesCatalog();
+    const pricesP = loadPriceHistory();
+    loadFromSharePoint(Promise.all([catalogP, pricesP]));
   } catch (err) {
     if (err.errorCode !== 'user_cancelled') {
       el.textContent = (err.errorCode || '') + ': ' + (err.errorMessage || err.message || JSON.stringify(err));
@@ -1307,16 +1308,18 @@ function updateStats() {
 
 let loadGen = 0; // увеличава се при изход, за да не се покажат закъснели данни от предишния потребител
 
-async function loadFromSharePoint() {
+// waitFor: по желание обещание (Promise), което трябва да приключи преди показването
+// (при вход: каталогът и цените, заредени успоредно със записите от SharePoint)
+async function loadFromSharePoint(waitFor) {
   const myGen = loadGen;
   document.getElementById('table-container').innerHTML = '<div class="loading"><span class="spinner"></span>Зареждане от SharePoint...</div>';
+  // Потвържденията се зареждат успоредно; таблицата не ги чака, ако закъснеят
+  let confDone = false;
+  const confP = loadConfirmations().then(() => { confDone = true; });
   try {
-    console.log('[DEBUG] Извиква се callProxy read...');
     const result = await callProxy('read', {});
-    console.log('[DEBUG] callProxy резултат:', result);
-    console.log('[DEBUG] result.text:', result.text);
     const { ok: readOk, status: readStatus, text } = result;
-    console.log('[READ] status:', readStatus, 'body:', text);
+    console.log('[READ] status:', readStatus);
     if (myGen !== loadGen) return; // потребителят е излязъл междувременно
     if (!text || text.trim() === '') throw new Error('Празен отговор от прокси');
     const data = JSON.parse(text);
@@ -1332,13 +1335,21 @@ async function loadFromSharePoint() {
     document.getElementById('table-container').innerHTML = '<div class="empty">Грешка при зареждане: ' + escapeHtml(e.message) + '</div>';
     return;
   }
+  if (waitFor) await waitFor;
+  if (myGen !== loadGen) return;
   buildSpMap();
   applyViewerScope();
   refreshKategoriiFromMachines();
   refreshSuggestions();
-  await loadConfirmations();
   renderTable();
   updateStats();
+  if (!confDone) {
+    // Потвържденията още идват → дорисуваме статусите, когато пристигнат
+    await confP;
+    if (myGen !== loadGen) return;
+    renderTable();
+    updateStats();
+  }
 }
 
 function showDebug() {
