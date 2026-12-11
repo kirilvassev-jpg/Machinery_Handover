@@ -240,6 +240,8 @@
     #modal-report, #modal-report * { visibility: visible; }
     #modal-report { position: absolute; top: 0; left: 0; width: 100%; }
     .modal-footer, #rep-btn-excel, #rep-btn-pdf, .form-grid, #modal-report .btn-save { display: none !important; }
+    @page { size: A4 landscape; margin: 10mm; }
+    #modal-report .report-table { font-size: 9pt; }
   }
 
   /* ===== ДОПЪЛНИТЕЛНИ ЕЛЕМЕНТИ НА ТЕМАТА ===== */
@@ -725,6 +727,18 @@
         <div class="form-group">
           <label>Категория</label>
           <select id="rep-kat"><option value="">-- Всички --</option></select>
+        </div>
+        <div class="form-group">
+          <label>Приел</label>
+          <input type="text" id="rep-priel" list="dl-priel" autocomplete="off" placeholder="Част от името">
+        </div>
+        <div class="form-group">
+          <label>Предал</label>
+          <input type="text" id="rep-predal" list="dl-priel" autocomplete="off" placeholder="Част от името">
+        </div>
+        <div class="form-group">
+          <label>Местонахождение</label>
+          <input type="text" id="rep-mesto" list="dl-mesto" autocomplete="off" placeholder="Част от обекта">
         </div>
       </div>
       <div style="display:flex;gap:8px;margin-bottom:16px;">
@@ -2266,6 +2280,7 @@ function openReportModal() {
   const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
   document.getElementById('rep-start').value = firstDay.toISOString().split('T')[0];
   document.getElementById('rep-end').value = today.toISOString().split('T')[0];
+  ['rep-priel', 'rep-predal', 'rep-mesto'].forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('rep-summary').innerHTML = '';
   document.getElementById('rep-table-wrap').innerHTML = '';
   document.getElementById('rep-btn-excel').style.display = 'none';
@@ -2364,6 +2379,9 @@ function generateReport() {
   const endStr = document.getElementById('rep-end').value;
   const dirFilter = document.getElementById('rep-dir').value;
   const katFilter = document.getElementById('rep-kat').value;
+  const prielQ  = cleanSpaces(document.getElementById('rep-priel').value);
+  const predalQ = cleanSpaces(document.getElementById('rep-predal').value);
+  const mestoQ  = cleanSpaces(document.getElementById('rep-mesto').value);
   if (!startStr || !endStr) { showToast('Изберете начална и крайна дата!', true); return; }
   if (new Date(startStr) > new Date(endStr)) { showToast('Началната дата трябва да е преди крайната!', true); return; }
 
@@ -2374,6 +2392,12 @@ function generateReport() {
     const m = CATALOG_ALL.find(x => x.kod === kod) || { kod: kod, ime: String(f(item, 'ime') || kod), kat: normalizeReportKat(f(item, 'kat'), f(item, 'ime')), cena: parseFloat(f(item, 'cena')) || 0 };
     if (dirFilter && f(item, 'dir') !== dirFilter) return;
     if (katFilter && m.kat !== katFilter) return;
+    const prielV  = cleanSpaces(f(item, 'priel'));
+    const predalV = cleanSpaces(getPredal(item));
+    const mestoV  = cleanSpaces(f(item, 'mesto'));
+    if (!reportTextMatch(prielV, prielQ, true)) return;
+    if (!reportTextMatch(predalV, predalQ, true)) return;
+    if (!reportTextMatch(mestoV, mestoQ, false)) return;
     const dz = f(item, 'dz');
     if (!dz) return;
     const dot = Object.keys(item).find(k => k.startsWith(SP_DAT_OTCHISLYAVANE_PREFIX) && k !== SP_DAT_OTCHISLYAVANE_PREFIX && item[k]);
@@ -2389,6 +2413,9 @@ function generateReport() {
         kat: m.kat,
         ime: m.ime,
         kod: m.kod,
+        priel: prielV || '—',
+        mesto: mestoV || '—',
+        predal: predalV || '—',
         periodStart: sg.start.toLocaleDateString('bg-BG'),
         periodEnd: sg.end.toLocaleDateString('bg-BG'),
         days: sg.days,
@@ -2399,6 +2426,31 @@ function generateReport() {
   });
 
   renderReportTable();
+}
+
+// Филтър по част от текста, без значение от главни/малки букви.
+// За имена търси и в поправеното име (напр. „Евтим“ намира и стари записи „Ефтим Ефтимов“).
+function reportTextMatch(value, query, isName) {
+  if (!query) return true;
+  const q = query.toLowerCase();
+  if (!value) return false;
+  if (value.toLowerCase().includes(q)) return true;
+  if (isName) {
+    const fixed = normalizeName(value);
+    if (fixed && fixed.toLowerCase().includes(q)) return true;
+    const fixedQ = normalizeName(query);
+    if (fixedQ && (value.toLowerCase().includes(fixedQ.toLowerCase()) || (fixed && fixed.toLowerCase().includes(fixedQ.toLowerCase())))) return true;
+  }
+  return false;
+}
+
+// Активните текстови филтри – за обобщението над таблицата (вижда се и в PDF)
+function reportActiveFilters() {
+  const parts = [];
+  const add = (label, id) => { const v = cleanSpaces(document.getElementById(id).value); if (v) parts.push(label + ': <b>' + escapeHtml(v) + '</b>'); };
+  add('Направление', 'rep-dir'); add('Категория', 'rep-kat');
+  add('Приел', 'rep-priel'); add('Предал', 'rep-predal'); add('Местонахождение', 'rep-mesto');
+  return parts.length ? ' &nbsp;|&nbsp; ' + parts.join(' &nbsp;|&nbsp; ') : '';
 }
 
 function renderReportTable() {
@@ -2424,6 +2476,7 @@ function renderReportTable() {
   let grandDays = 0, grandSuma = 0, grandMachines = reportRows.length;
   let html = '<table class="report-table"><thead><tr>' +
     '<th>Направление</th><th>Категория</th><th>Машина</th><th>Код</th>' +
+    '<th>Приел</th><th>Местонахождение</th><th>Предал</th>' +
     '<th>Период</th><th>Дни</th><th>Цена/ден (€)</th><th>Стойност (€)</th>' +
     '</tr></thead><tbody>';
 
@@ -2431,19 +2484,20 @@ function renderReportTable() {
     g.rows.forEach(r => {
       html += '<tr><td>' + escapeHtml(r.dir) + '</td><td>' + escapeHtml(r.kat) + '</td>' +
         '<td>' + escapeHtml(r.ime) + '</td><td>' + escapeHtml(r.kod) + '</td>' +
+        '<td>' + escapeHtml(r.priel) + '</td><td>' + escapeHtml(r.mesto) + '</td><td>' + escapeHtml(r.predal) + '</td>' +
         '<td>' + r.periodStart + ' – ' + r.periodEnd + '</td>' +
         '<td style="text-align:right;">' + r.days + '</td>' +
         '<td style="text-align:right;">' + r.cena.toFixed(2) + '</td>' +
         '<td style="text-align:right;font-weight:600;">' + r.suma.toFixed(2) + '</td></tr>';
     });
-    html += '<tr class="report-group-total"><td colspan="5">Общо — ' + escapeHtml(g.dir) + ' / ' + escapeHtml(g.kat) +
+    html += '<tr class="report-group-total"><td colspan="8">Общо — ' + escapeHtml(g.dir) + ' / ' + escapeHtml(g.kat) +
       ' (' + g.rows.length + ' машини)</td>' +
       '<td style="text-align:right;">' + g.days + '</td><td></td>' +
       '<td style="text-align:right;">' + g.suma.toFixed(2) + '</td></tr>';
     grandDays += g.days; grandSuma += g.suma;
   });
 
-  html += '<tr class="report-grand-total"><td colspan="5">ОБЩО ЗА ПЕРИОДА (' + grandMachines + ' машини)</td>' +
+  html += '<tr class="report-grand-total"><td colspan="8">ОБЩО ЗА ПЕРИОДА (' + grandMachines + ' машини)</td>' +
     '<td style="text-align:right;">' + grandDays + '</td><td></td>' +
     '<td style="text-align:right;">' + grandSuma.toFixed(2) + '</td></tr>';
   html += '</tbody></table>';
@@ -2452,7 +2506,7 @@ function renderReportTable() {
   summary.innerHTML = '<div class="import-summary" style="background:#f0f9ff;border-radius:8px;padding:10px 14px;font-size:13px;">' +
     'Период: <b>' + document.getElementById('rep-start').value + ' – ' + document.getElementById('rep-end').value + '</b> &nbsp;|&nbsp; ' +
     'Машини: <b>' + grandMachines + '</b> &nbsp;|&nbsp; Общо дни: <b>' + grandDays + '</b> &nbsp;|&nbsp; ' +
-    'Обща стойност: <b style="color:#0284c7;">' + grandSuma.toFixed(2) + ' €</b></div>';
+    'Обща стойност: <b style="color:#0284c7;">' + grandSuma.toFixed(2) + ' €</b>' + reportActiveFilters() + '</div>';
 
   document.getElementById('rep-btn-excel').style.display = 'inline-block';
   document.getElementById('rep-btn-pdf').style.display = 'inline-block';
@@ -2461,7 +2515,7 @@ function renderReportTable() {
 function exportReportExcel() {
   if (reportRows.length === 0) { showToast('Няма данни за износ!', true); return; }
   const wsData = [
-    ['Направление','Категория','Машина','Код','Период от','Период до','Дни','Цена/ден (€)','Стойност (€)']
+    ['Направление','Категория','Машина','Код','Приел','Местонахождение','Предал','Период от','Период до','Дни','Цена/ден (€)','Стойност (€)']
   ];
   const groups = {};
   reportRows.forEach(r => {
@@ -2471,15 +2525,15 @@ function exportReportExcel() {
   });
   let grandDays = 0, grandSuma = 0;
   Object.values(groups).sort((a,b) => a.dir.localeCompare(b.dir) || a.kat.localeCompare(b.kat)).forEach(g => {
-    g.rows.forEach(r => wsData.push([r.dir, r.kat, r.ime, r.kod, r.periodStart, r.periodEnd, r.days, r.cena, r.suma]));
-    wsData.push(['Общо — ' + g.dir + ' / ' + g.kat, '', '', '', '', '', g.days, '', g.suma]);
+    g.rows.forEach(r => wsData.push([r.dir, r.kat, r.ime, r.kod, r.priel, r.mesto, r.predal, r.periodStart, r.periodEnd, r.days, r.cena, r.suma]));
+    wsData.push(['Общо — ' + g.dir + ' / ' + g.kat, '', '', '', '', '', '', '', '', g.days, '', g.suma]);
     grandDays += g.days; grandSuma += g.suma;
   });
   wsData.push([]);
-  wsData.push(['ОБЩО ЗА ПЕРИОДА', '', '', '', '', '', grandDays, '', grandSuma]);
+  wsData.push(['ОБЩО ЗА ПЕРИОДА', '', '', '', '', '', '', '', '', grandDays, '', grandSuma]);
 
   const ws = XLSX.utils.aoa_to_sheet(wsData);
-  ws['!cols'] = [{wch:26},{wch:20},{wch:32},{wch:16},{wch:12},{wch:12},{wch:8},{wch:12},{wch:12}];
+  ws['!cols'] = [{wch:26},{wch:20},{wch:32},{wch:16},{wch:22},{wch:22},{wch:22},{wch:12},{wch:12},{wch:8},{wch:12},{wch:12}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Справка');
   const start = document.getElementById('rep-start').value;
