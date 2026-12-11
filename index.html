@@ -423,7 +423,6 @@
 <script src="config.js"></script>
 <script src="msal-browser.min.js"></script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-<script src="supabase.js"></script>
 
 </head>
 <body>
@@ -445,6 +444,7 @@
         <button class="admin-dropdown-btn" onclick="toggleAdminMenu()">⚙ Админ ▾</button>
         <div class="admin-menu" id="admin-menu">
           <button id="btn-import-menu" style="display:none;" onclick="openImportModal(); closeAdminMenu()">⬆ Импорт машини</button>
+          <button id="btn-viewers-menu" style="display:none;" onclick="openViewersModal(); closeAdminMenu()">👁 Достъп за преглед</button>
         </div>
       </div>
       <span class="viewer-badge" id="viewer-badge" style="display:none;"></span>
@@ -530,6 +530,35 @@
 </div>
 
 <!-- MODAL DEBUG -->
+<div class="modal-overlay" id="modal-viewers">
+  <div class="modal" style="width:720px;max-width:98vw;">
+    <div class="modal-header">
+      <h3>👁 Достъп за преглед</h3>
+      <button class="modal-close" aria-label="Затвори" onclick="closeModal('modal-viewers')">×</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:13px;color:#475569;margin-bottom:12px;">
+        Акаунтите за преглед виждат само машините на своето направление (с цени, дни и суми) и справката.
+        Не могат да зачисляват, отчисляват или да импортират. Промяната важи при следващото им влизане.
+      </p>
+      <div class="form-grid" style="margin-bottom:12px;">
+        <div class="form-group">
+          <label>Имейл (Microsoft акаунт) <span class="required-star">*</span></label>
+          <input type="email" id="vw-email" autocomplete="off" placeholder="ime.familia@raicommerce.bg">
+        </div>
+        <div class="form-group">
+          <label>Направление <span class="required-star">*</span></label>
+          <select id="vw-dir"></select>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:16px;">
+        <button class="btn-save" id="vw-btn-save" onclick="saveViewer()">+ Добави / промени</button>
+      </div>
+      <div id="vw-list"><div class="loading"><span class="spinner"></span>Зареждане...</div></div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-debug">
   <div class="modal" style="width:780px;max-width:98vw;">
     <div class="modal-header" style="background:#1e1e1e;">
@@ -874,7 +903,6 @@ const PROXY_URL      = APP_CONFIG.proxyUrl;
 const FUNCTION_SCOPE = APP_CONFIG.functionScope;
 
 // --- AUTH (MSAL + Supabase roles) ---
-const supabaseClient = supabase.createClient(APP_CONFIG.supabaseUrl, APP_CONFIG.supabaseKey);
 
 const msalConfig = {
   auth: {
@@ -896,8 +924,17 @@ async function getMsal() {
   return msalInstance;
 }
 
-/** Acquires a Bearer token for the proxy. */
-async function getProxyToken() {
+/** Acquires a Bearer token for the proxy. Успоредните заявки споделят една и съща заявка за пропуск,
+ *  за да не се отварят няколко прозореца за вход едновременно. */
+let tokenInFlight = null;
+function getProxyToken() {
+  if (!tokenInFlight) {
+    tokenInFlight = acquireProxyToken().finally(() => { tokenInFlight = null; });
+  }
+  return tokenInFlight;
+}
+
+async function acquireProxyToken() {
   const instance = await getMsal();
   const accounts = instance.getAllAccounts();
   if (!accounts.length) throw new Error('Not logged in');
@@ -1022,6 +1059,9 @@ function applyRoleUI() {
   // „Импорт машини“ се вижда само на потребители с право за импорт
   const importBtn = document.getElementById('btn-import-menu');
   if (importBtn) importBtn.style.display = (isAdmin && canImport) ? 'block' : 'none';
+  // „Достъп за преглед“ — само с право за импорт (сървърът проверява същото)
+  const viewersBtn = document.getElementById('btn-viewers-menu');
+  if (viewersBtn) viewersBtn.style.display = (isAdmin && canImport) ? 'block' : 'none';
   // Notification bell (for admins)
   const bell = document.getElementById('notif-bell');
   if (bell) bell.style.display = isAdmin ? 'inline-flex' : 'none';
@@ -1313,9 +1353,9 @@ let loadGen = 0; // увеличава се при изход, за да не с
 async function loadFromSharePoint(waitFor) {
   const myGen = loadGen;
   document.getElementById('table-container').innerHTML = '<div class="loading"><span class="spinner"></span>Зареждане от SharePoint...</div>';
-  // Потвържденията се зареждат успоредно; таблицата не ги чака, ако закъснеят
-  let confDone = false;
-  const confP = loadConfirmations().then(() => { confDone = true; });
+  // Потвържденията се зареждат успоредно със записите (по-кратки са, обикновено идват първи)
+  const confP = loadConfirmations(myGen);
+  let rows;
   try {
     const result = await callProxy('read', {});
     const { ok: readOk, status: readStatus, text } = result;
@@ -1324,32 +1364,28 @@ async function loadFromSharePoint(waitFor) {
     if (!text || text.trim() === '') throw new Error('Празен отговор от прокси');
     const data = JSON.parse(text);
     if (!readOk) throw new Error((data && data.error) || ('HTTP ' + readStatus));
-    if (Array.isArray(data)) spData = data;
-    else if (Array.isArray(data.value)) spData = data.value;
-    else if (data.body && Array.isArray(data.body)) spData = data.body;
-    else if (data.body && Array.isArray(data.body.value)) spData = data.body.value;
+    if (Array.isArray(data)) rows = data;
+    else if (Array.isArray(data.value)) rows = data.value;
+    else if (data.body && Array.isArray(data.body)) rows = data.body;
+    else if (data.body && Array.isArray(data.body.value)) rows = data.body.value;
     else throw new Error('Непознат формат на данните');
-    console.log('[READ] заети машини (записи в SP):', spData.length);
+    console.log('[READ] записи в SP:', rows.length);
   } catch(e) {
     console.error('[READ] error:', e);
     document.getElementById('table-container').innerHTML = '<div class="empty">Грешка при зареждане: ' + escapeHtml(e.message) + '</div>';
     return;
   }
-  if (waitFor) await waitFor;
+  // Записите се публикуват едва когато и каталогът, цените и потвържденията са готови,
+  // за да не се направи справка с непълни данни
+  await Promise.all([waitFor, confP]);
   if (myGen !== loadGen) return;
+  spData = rows;
   buildSpMap();
   applyViewerScope();
   refreshKategoriiFromMachines();
   refreshSuggestions();
   renderTable();
   updateStats();
-  if (!confDone) {
-    // Потвържденията още идват → дорисуваме статусите, когато пристигнат
-    await confP;
-    if (myGen !== loadGen) return;
-    renderTable();
-    updateStats();
-  }
 }
 
 function showDebug() {
@@ -1830,9 +1866,11 @@ function escapeHtml(str) {
   return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
 }
 
-async function loadConfirmations() {
+async function loadConfirmations(gen) {
+  const myGen = gen != null ? gen : loadGen;
   try {
     const { ok, text } = await callProxy('confirmations-list', {});
+    if (myGen !== loadGen) return; // потребителят е излязъл междувременно
     if (!ok) { console.warn('[CONFIRM] Грешка при зареждане:', text); return; }
     const data = (JSON.parse(text) || {}).data;
     confirmationsMap = {};
@@ -2573,6 +2611,72 @@ function exportReportPDF() {
   window.print();
 }
 // ===== КРАЙ СПРАВКА =====
+
+// ===== ДОСТЪП ЗА ПРЕГЛЕД (machinery_viewers през proxy) =====
+function openViewersModal() {
+  if (currentRole !== 'admin' || !canImport) return;
+  const sel = document.getElementById('vw-dir');
+  sel.innerHTML = '';
+  NAPRAVLENIYA.forEach(d => { const o = document.createElement('option'); o.value = d; o.textContent = d; sel.appendChild(o); });
+  document.getElementById('vw-email').value = '';
+  document.getElementById('modal-viewers').classList.add('open');
+  viewersCall('viewers-list', {});
+}
+
+async function viewersCall(action, body) {
+  const list = document.getElementById('vw-list');
+  try {
+    const { ok, status, text } = await callProxy(action, body);
+    let j = {};
+    try { j = JSON.parse(text); } catch (e) { /* празен отговор */ }
+    if (!ok) throw new Error(j.error || ('HTTP ' + status));
+    renderViewers(j.data || []);
+    return true;
+  } catch (e) {
+    showToast(e.message, true);
+    if (action === 'viewers-list') list.innerHTML = '<div class="empty">Грешка: ' + escapeHtml(e.message) + '</div>';
+    return false;
+  }
+}
+
+function renderViewers(rows) {
+  const list = document.getElementById('vw-list');
+  if (!rows.length) { list.innerHTML = '<div class="empty">Няма акаунти за преглед.</div>'; return; }
+  let html = '<div class="table-scroll"><table class="report-table"><thead><tr>' +
+    '<th>Имейл</th><th>Направление</th><th>Добавен</th><th></th></tr></thead><tbody>';
+  rows.forEach(r => {
+    html += '<tr><td>' + escapeHtml(r.email) + '</td><td>' + escapeHtml(r.napravlenie) + '</td>' +
+      '<td>' + escapeHtml(formatDate(r.created_at)) + '</td>' +
+      '<td style="text-align:right;white-space:nowrap;">' +
+      '<button type="button" class="action-btn" data-email="' + escapeHtml(r.email) + '" data-dir="' + escapeHtml(r.napravlenie) + '" onclick="editViewer(this.dataset.email, this.dataset.dir)">Промени</button> ' +
+      '<button type="button" class="action-btn btn-otchisli" data-email="' + escapeHtml(r.email) + '" onclick="deleteViewer(this.dataset.email)">Премахни</button>' +
+      '</td></tr>';
+  });
+  list.innerHTML = html + '</tbody></table></div>';
+}
+
+function editViewer(email, dir) {
+  document.getElementById('vw-email').value = email;
+  document.getElementById('vw-dir').value = dir;
+  document.getElementById('vw-email').focus();
+}
+
+async function saveViewer() {
+  const email = cleanSpaces(document.getElementById('vw-email').value).toLowerCase();
+  const napravlenie = document.getElementById('vw-dir').value;
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showToast('Въведете валиден имейл.', true); return; }
+  if (!napravlenie) { showToast('Изберете направление.', true); return; }
+  const btn = document.getElementById('vw-btn-save');
+  btn.disabled = true;
+  const ok = await viewersCall('viewers-save', { email, napravlenie });
+  btn.disabled = false;
+  if (ok) { document.getElementById('vw-email').value = ''; showToast('Запазено: ' + email + ' → ' + napravlenie); }
+}
+
+async function deleteViewer(email) {
+  if (!confirm('Да се премахне ли достъпът за преглед на ' + email + '?')) return;
+  if (await viewersCall('viewers-delete', { email })) showToast('Премахнат: ' + email);
+}
 
 
 

@@ -125,19 +125,24 @@ async function readFlowText(): Promise<string> {
   return await r.text();
 }
 
-// Кодовете на машините, които някога са били в направлението на зрителя (кеш 2 мин)
-const kodCache = new Map<string, { kods: Set<string>; until: number }>();
-async function viewerKods(dir: string): Promise<Set<string>> {
+// Кодовете на машините, които някога са били в направлението на зрителя (кеш 2 мин).
+// Кешира се и заявката в ход, за да не четат каталогът и цените SharePoint по два пъти.
+const kodCache = new Map<string, { kods: Promise<Set<string>>; until: number }>();
+function viewerKods(dir: string): Promise<Set<string>> {
   const c = kodCache.get(dir);
   if (c && c.until > Date.now()) return c.kods;
-  const filtered = filterRowsByDir(await readFlowText(), dir);
-  if (filtered === null) throw new Error("Непознат формат на данните");
-  const kods = new Set<string>();
-  for (const r of extractRows(JSON.parse(filtered)) ?? []) {
-    const k = r && r[SP_KOD_FIELD];
-    if (k != null && String(k).trim()) kods.add(String(k).trim());
-  }
+  const kods = (async () => {
+    const filtered = filterRowsByDir(await readFlowText(), dir);
+    if (filtered === null) throw new Error("Непознат формат на данните");
+    const set = new Set<string>();
+    for (const r of extractRows(JSON.parse(filtered)) ?? []) {
+      const k = r && r[SP_KOD_FIELD];
+      if (k != null && String(k).trim()) set.add(String(k).trim());
+    }
+    return set;
+  })();
   kodCache.set(dir, { kods, until: Date.now() + 2 * 60000 });
+  kods.catch(() => kodCache.delete(dir)); // при грешка не пазим неуспешния резултат
   return kods;
 }
 
@@ -191,6 +196,7 @@ Deno.serve(async (req: Request) => {
   const ALLOWED_ACTIONS = [
     "whoami", "read", "zachisli", "otchisli", "catalog-replace", "catalog-upsert",
     "confirmations-list", "confirmation-create", "price-history", "catalog",
+    "viewers-list", "viewers-save", "viewers-delete",
   ];
   if (!ALLOWED_ACTIONS.includes(action)) return json({ error: `Невалидно действие: ${action}` }, 400);
 
@@ -284,6 +290,37 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Forbidden — изисква се администраторска роля" }, 403);
   }
 
+  // ═══ Управление на акаунтите „Преглед“ — само с право за импорт (can_import) ═══
+  if (action === "viewers-list" || action === "viewers-save" || action === "viewers-delete") {
+    if (!adm.canImport) {
+      console.warn(`[proxy] ЗАБРАНЕНО управление на зрители: ${userEmail}`);
+      return json({ error: "Forbidden — няма право за управление на достъпа" }, 403);
+    }
+    if (action === "viewers-save" || action === "viewers-delete") {
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json({ error: "Невалиден имейл" }, 400);
+      if (action === "viewers-save") {
+        const domain = email.split("@")[1] ?? "";
+        if (!EMAIL_DOMAINS.includes(domain)) return json({ error: "Имейлът трябва да е от домейн " + EMAIL_DOMAINS.join(", ") }, 400);
+        const napravlenie = String(body.napravlenie ?? "").trim();
+        if (!napravlenie) return json({ error: "Изберете направление" }, 400);
+        const isAdm = await getAdmin(email);
+        if (isAdm.isAdmin) return json({ error: "Този имейл е администратор — администраторите виждат всичко" }, 400);
+        const { error } = await db.from("machinery_viewers").upsert({ email, napravlenie }, { onConflict: "email" });
+        if (error) return json({ error: "Грешка при запис: " + error.message }, 400);
+        console.log(`[proxy] зрител добавен/променен: ${email} → ${napravlenie} (от ${userEmail})`);
+      } else {
+        const { error } = await db.from("machinery_viewers").delete().eq("email", email);
+        if (error) return json({ error: "Грешка при изтриване: " + error.message }, 500);
+        console.log(`[proxy] зрител премахнат: ${email} (от ${userEmail})`);
+      }
+    }
+    const { data, error } = await db.from("machinery_viewers")
+      .select("email, napravlenie, created_at").order("napravlenie").order("email");
+    if (error) return json({ error: "Грешка при четене" }, 500);
+    return json({ data: data ?? [] }, 200);
+  }
+
   if (action === "confirmation-create") {
     const b = body as Record<string, any>;
     const row = {
@@ -298,18 +335,17 @@ Deno.serve(async (req: Request) => {
   }
 
   if (action === "catalog-replace" || action === "catalog-upsert") {
-    if (action === "catalog-replace" && !adm.canImport) {
-      console.warn(`[proxy] ЗАБРАНЕН импорт: ${userEmail}`);
+    // Всеки импорт (и пълен, и частичен) изисква право за импорт (can_import)
+    if (!adm.canImport) {
+      console.warn(`[proxy] ЗАБРАНЕН импорт: ${userEmail} → ${action}`);
       return json({ error: "Forbidden — няма право за импорт" }, 403);
     }
     const machines = body.machines as Array<{ kod: string; ime: string; kat: string; cena: number }> | undefined;
     if (!Array.isArray(machines) || machines.length === 0) return json({ error: "Невалидни данни — липсва масив machines" }, 400);
 
-    // По желание: месец на влизане в сила на цените → запис в историята (само can_import).
-    // Проверката е ПРЕДИ записа в каталога, за да не се изтрие каталогът при грешна дата.
+    // По желание: месец на влизане в сила на цените → запис в историята.
     const validFrom = body.valid_from ? String(body.valid_from) : "";
     if (validFrom) {
-      if (!adm.canImport) return json({ error: "Forbidden — няма право за промяна на цени" }, 403);
       if (!/^\d{4}-\d{2}-01$/.test(validFrom)) return json({ error: "Невалидна дата „важи от“ — трябва да е 1-во число на месец" }, 400);
       const now  = new Date();
       const vf   = new Date(validFrom + "T00:00:00Z");
@@ -318,32 +354,19 @@ Deno.serve(async (req: Request) => {
       if (isNaN(vf.getTime()) || vf < minD || vf > maxD) return json({ error: "Датата „важи от“ е извън разрешения период" }, 400);
     }
 
-    const rows = machines.map((m) => ({ kod: m.kod, ime: m.ime, kat: m.kat, cena: m.cena, updated_at: new Date().toISOString() }));
-    if (action === "catalog-replace") {
-      const { error: delErr } = await db.from("machinery_catalog").delete().not("kod", "is", null);
-      if (delErr) return json({ error: "Грешка при изтриване: " + delErr.message }, 500);
+    // Каталог и история на цените в ЕДНА транзакция: при грешка нищо не се променя.
+    const rows = machines.map((m) => ({ kod: m.kod, ime: m.ime, kat: m.kat, cena: m.cena }));
+    const { data: res, error } = await db.rpc("machinery_catalog_import", {
+      p_mode: action === "catalog-replace" ? "replace" : "upsert",
+      p_rows: rows,
+      p_valid_from: validFrom || null,
+      p_user: userEmail,
+    });
+    if (error) {
+      console.error(`[proxy] ${action} грешка:`, error);
+      return json({ error: "Импортът не е записан (нищо не е променено): " + error.message }, 500);
     }
-    for (let i = 0; i < rows.length; i += 500) {
-      const q = action === "catalog-replace"
-        ? db.from("machinery_catalog").insert(rows.slice(i, i + 500))
-        : db.from("machinery_catalog").upsert(rows.slice(i, i + 500), { onConflict: "kod" });
-      const { error } = await q;
-      if (error) return json({ error: "Грешка при запис: " + error.message }, 500);
-    }
-
-    let historyCount = 0;
-    if (validFrom) {
-      // Само редове с цена > 0 — празна или нулева цена не влиза в историята
-      const hist = machines
-        .filter((m) => m.kod && Number(m.cena) > 0)
-        .map((m) => ({ kod: String(m.kod), cena: Number(m.cena), valid_from: validFrom, created_by: userEmail }));
-      for (let i = 0; i < hist.length; i += 500) {
-        const { error } = await db.from("machinery_price_history")
-          .upsert(hist.slice(i, i + 500), { onConflict: "kod,valid_from" });
-        if (error) return json({ error: "Каталогът е записан, но историята на цените не: " + error.message }, 500);
-      }
-      historyCount = hist.length;
-    }
+    const historyCount = Number((res as any)?.history ?? 0);
     console.log(`[proxy] ${action}: ${machines.length} машини от ${userEmail}` + (validFrom ? `, цени от ${validFrom}: ${historyCount}` : ""));
     return json({ ok: true, count: machines.length, history: historyCount }, 200);
   }
