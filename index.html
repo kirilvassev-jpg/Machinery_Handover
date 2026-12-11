@@ -1006,6 +1006,8 @@ function applyRoleUI() {
     vb.title = 'Само преглед: ' + viewerDir;
     vb.style.display = isViewer ? 'inline-flex' : 'none';
   }
+  const fs = document.getElementById('filter-status');
+  if (fs && isViewer && fs.value === 'free') fs.value = '';
   const fd = document.getElementById('filter-dir');
   if (fd) {
     if (isViewer) {
@@ -1068,7 +1070,14 @@ async function doLogout() {
   if (vb) vb.style.display = 'none';
   const fd = document.getElementById('filter-dir');
   if (fd) { fd.disabled = false; fd.value = ''; }
+  loadGen++;
   spData = []; spMap = {}; CATALOG_ALL = []; MACHINES = [];
+  lastTableData = []; reportRows = []; PRICE_HISTORY = {};
+  const fs = document.getElementById('filter-status');
+  if (fs) fs.value = '';
+  document.getElementById('table-container').innerHTML = '';
+  ['rep-summary', 'rep-table-wrap'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
+  document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
   currentUserName = '';
   document.getElementById('role-indicator').style.display = 'none';
   const adminDd = document.getElementById('admin-dropdown');
@@ -1111,7 +1120,8 @@ async function loadMachinesCatalog() {
 }
 
 // Зрителят („Преглед“) вижда само машините, заети в неговото направление.
-// Данните от сървъра вече са филтрирани; тук само скриваме свободните и чуждите машини.
+// Записите от SharePoint идват филтрирани от сървъра; каталогът е общ, затова тук
+// оставяме само машините, които са заети в направлението на зрителя.
 function applyViewerScope() {
   MACHINES = currentRole === 'viewer'
     ? CATALOG_ALL.filter(m => spMap[m.kod])
@@ -1295,22 +1305,27 @@ function updateStats() {
   });
 }
 
+let loadGen = 0; // увеличава се при изход, за да не се покажат закъснели данни от предишния потребител
+
 async function loadFromSharePoint() {
+  const myGen = loadGen;
   document.getElementById('table-container').innerHTML = '<div class="loading"><span class="spinner"></span>Зареждане от SharePoint...</div>';
   try {
     console.log('[DEBUG] Извиква се callProxy read...');
     const result = await callProxy('read', {});
     console.log('[DEBUG] callProxy резултат:', result);
     console.log('[DEBUG] result.text:', result.text);
-    const { status: readStatus, text } = result;
+    const { ok: readOk, status: readStatus, text } = result;
     console.log('[READ] status:', readStatus, 'body:', text);
+    if (myGen !== loadGen) return; // потребителят е излязъл междувременно
     if (!text || text.trim() === '') throw new Error('Празен отговор от прокси');
     const data = JSON.parse(text);
+    if (!readOk) throw new Error((data && data.error) || ('HTTP ' + readStatus));
     if (Array.isArray(data)) spData = data;
     else if (Array.isArray(data.value)) spData = data.value;
     else if (data.body && Array.isArray(data.body)) spData = data.body;
     else if (data.body && Array.isArray(data.body.value)) spData = data.body.value;
-    else spData = [];
+    else throw new Error('Непознат формат на данните');
     console.log('[READ] заети машини (записи в SP):', spData.length);
   } catch(e) {
     console.error('[READ] error:', e);
@@ -1319,6 +1334,7 @@ async function loadFromSharePoint() {
   }
   buildSpMap();
   applyViewerScope();
+  refreshKategoriiFromMachines();
   refreshSuggestions();
   await loadConfirmations();
   renderTable();
@@ -1460,7 +1476,7 @@ function renderTable() {
     return (!q || hay.includes(q)) &&
            (!cat || m.kat === cat) &&
            (!st || status === st) &&
-           (!dir || spDir === dir);
+           (!dir || currentRole === 'viewer' || spDir === dir);
   });
 
   const sk = sortState.key, sd = sortState.dir;
@@ -2390,7 +2406,7 @@ function generateReport() {
     const kod = f(item, 'kod');
     if (!kod) return;
     const m = CATALOG_ALL.find(x => x.kod === kod) || { kod: kod, ime: String(f(item, 'ime') || kod), kat: normalizeReportKat(f(item, 'kat'), f(item, 'ime')), cena: parseFloat(f(item, 'cena')) || 0 };
-    if (dirFilter && f(item, 'dir') !== dirFilter) return;
+    if (dirFilter && currentRole !== 'viewer' && f(item, 'dir') !== dirFilter) return;
     if (katFilter && m.kat !== katFilter) return;
     const prielV  = cleanSpaces(f(item, 'priel'));
     const predalV = cleanSpaces(getPredal(item));

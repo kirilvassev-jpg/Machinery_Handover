@@ -6,6 +6,20 @@ const SUPABASE_KEY   = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 // Разрешени домейни за вход (разделени със запетая). По подразбиране само raicommerce.bg
 const EMAIL_DOMAINS  = (Deno.env.get("ALLOWED_EMAIL_DOMAINS") ?? "raicommerce.bg")
   .split(",").map((d) => d.trim().toLowerCase()).filter(Boolean);
+// Разрешен Microsoft 365 tenant (организацията). Без тази проверка потребител от ЧУЖДА организация
+// може да си сложи нашия имейл в полето mail и да получи нашите права.
+const ALLOWED_TENANTS = (Deno.env.get("ALLOWED_TENANT_IDS") ?? "0b822811-c53c-4f5e-9444-350c2fb3f935")
+  .split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+
+// Чете tenant (tid) от токена. Подписът вече е проверен от Microsoft Graph (иначе /me връща грешка).
+function tokenTenant(token: string): string {
+  try {
+    const part = token.split(".")[1] ?? "";
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(atob(b64 + "==".slice(0, (4 - b64.length % 4) % 4)));
+    return String(payload.tid ?? "").toLowerCase();
+  } catch { return ""; }
+}
 
 const db = createClient(SUPABASE_URL, SUPABASE_KEY);
 
@@ -34,6 +48,11 @@ async function verifyMicrosoftUser(authHeader: string | null): Promise<string | 
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!r.ok) return null;
+    const tid = tokenTenant(token);
+    if (!ALLOWED_TENANTS.includes(tid)) {
+      console.warn("[proxy] чужда организация (tenant):", tid || "няма");
+      return null;
+    }
     const u = await r.json();
     const email = String(u.mail || u.userPrincipalName || "").toLowerCase();
     const domain = email.split("@")[1] ?? "";
@@ -58,16 +77,23 @@ async function getAdmin(email: string) {
 
 // ───────── Роля „Преглед“ (само четене, само едно направление) ─────────
 // Таблица machinery_viewers (email, napravlenie). Администраторът винаги има предимство.
+// Хвърля грешка, ако таблицата не може да се прочете — тогава заявката се отказва,
+// вместо зрителят да бъде третиран като обикновен служител без ограничение.
 async function getViewer(email: string): Promise<string | null> {
   const { data, error } = await db.from("machinery_viewers").select("napravlenie").eq("email", email).maybeSingle();
-  if (error || !data) return null;
+  if (error) throw new Error("machinery_viewers: " + error.message);
+  if (!data) return null;
   const dir = String((data as any).napravlenie ?? "").trim();
   return dir || null;
 }
 
 // SharePoint колона „Направление“ (OData име на кирилската колона)
 const SP_DIR_FIELD = "OData__x041d__x0430__x043f__x0440__x04";
-const normDir = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+// SharePoint понякога връща избор (choice) като обект { Value: "..." }
+const normDir = (s: unknown) => {
+  const v = s && typeof s === "object" ? (s as any).Value : s;
+  return String(v ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+};
 
 // Оставя само редовете от направлението на зрителя. Запазва формата на отговора на Flow.
 function filterRowsByDir(raw: string, dir: string): string | null {
@@ -131,7 +157,13 @@ Deno.serve(async (req: Request) => {
 
   // Роля: администраторът има предимство; иначе проверяваме за „Преглед“
   const adm = await getAdmin(userEmail);
-  const viewerDir = adm.isAdmin ? null : await getViewer(userEmail);
+  let viewerDir: string | null = null;
+  try {
+    viewerDir = adm.isAdmin ? null : await getViewer(userEmail);
+  } catch (e) {
+    console.error("[proxy] грешка при проверка на ролята:", e);
+    return json({ error: "Грешка при проверка на правата — опитайте отново" }, 503);
+  }
 
   // Кой съм аз (замества четенето на machinery_admins с публичния ключ)
   if (action === "whoami") {
@@ -154,7 +186,9 @@ Deno.serve(async (req: Request) => {
     if (viewerDir) q = q.eq("direction", viewerDir);
     const { data, error } = await q;
     if (error) return json({ error: "Грешка при четене" }, 500);
-    return json({ data }, 200);
+    // id-то служи и като ключ за публичното потвърждение по линк → само администраторите го получават
+    const rows = adm.isAdmin ? data : (data ?? []).map(({ id: _id, ...rest }: any) => rest);
+    return json({ data: rows }, 200);
   }
 
   // История на цените – за всеки влязъл (таксуване, справка, история на машината)
