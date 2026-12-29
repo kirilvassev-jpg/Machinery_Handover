@@ -46,6 +46,8 @@
   .notif-count { position: absolute; top: 0; right: 0; background: #C0392B; color: #fff; border-radius: 10px; font-size: 9px; font-weight: 700; min-width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; padding: 0 3px; line-height: 1; border: 1.5px solid #0033CC; border-color: #1a3a8f; }
   .logout-btn { background: rgba(255,255,255,0.1); color: rgba(255,255,255,0.8); border: 1px solid rgba(255,255,255,0.22); padding: 7px 14px; border-radius: 8px; cursor: pointer; font-weight: 500; font-family: 'Outfit', Arial, sans-serif; font-size: 14px; }
   .logout-btn:hover { background: rgba(255,255,255,0.2); color: #fff; }
+  .logout-btn { align-items: center; gap: 6px; }
+  .logout-ico { display: none; }
 
   /* ===== MAIN LAYOUT ===== */
   .main { padding: 24px; max-width: 1400px; margin: 0 auto; }
@@ -346,6 +348,11 @@
   .hist-z { max-width: 220px; white-space: pre-line; }
 
   /* ===== ТЕЛЕФОН (под 768px) ===== */
+/* Много тесни телефони: по-малки разстояния в хедъра (по-силни селектори, затова са преди блока за 768px) */
+@media (max-width: 360px) {
+  .header .header-nav { gap: 4px; }
+  .header-nav .hdr-btn { padding: 0 8px; }
+}
 @media (max-width: 768px) {
   body { font-size: 15px; }
   .main { padding: 12px; }
@@ -360,7 +367,18 @@
   .header-title span { display: block; font-size: 11px; letter-spacing: 1px; margin-top: 0; }
   .header-nav { gap: 6px; }
   .admin-dropdown-btn { padding: 7px 10px; font-size: 13px; }
-  .logout-btn { padding: 7px 10px; font-size: 12px; }
+  /* Телефон: „Изход“ става иконка, за да се събере хедърът */
+  .logout-btn { width: 40px; height: 40px; padding: 0; justify-content: center; }
+  .logout-btn .logout-text { display: none; }
+  .logout-ico { display: block; }
+  .header-main { flex-wrap: nowrap; }
+  .header-title { min-width: 0; flex: 1 1 auto; }
+  .header-nav { flex-shrink: 1; min-width: 0; }
+  .admin-dropdown-btn { width: 44px; height: 40px; justify-content: center; padding: 0; font-size: 18px; }
+  .admin-dropdown-btn .adm-text { display: none; }
+  #role-indicator { display: none !important; } /* инициалите служат за подсказка с мишка; на телефон няма такава */
+  .viewer-badge .vb-dir { display: none; }
+  .viewer-badge { padding: 5px 10px; font-size: 12.5px; }
   .user-avatar { width: 32px; height: 32px; }
 
   
@@ -455,7 +473,7 @@
       <button type="button" class="hdr-btn hdr-primary admin-only" id="hdr-zach" onclick="showZachislyavane()">+ Зачисляване</button>
       <button type="button" class="hdr-btn admin-only" id="hdr-report" onclick="openReportModal()">Справка</button>
       <div class="admin-dropdown" id="admin-dropdown" style="display:none;">
-        <button class="admin-dropdown-btn" onclick="toggleAdminMenu()">⚙ Админ ▾</button>
+        <button class="admin-dropdown-btn" onclick="toggleAdminMenu()" aria-label="Админ меню">⚙<span class="adm-text"> Админ ▾</span></button>
         <div class="admin-menu" id="admin-menu">
           <button id="btn-import-menu" style="display:none;" onclick="openImportModal(); closeAdminMenu()">⬆ Импорт машини</button>
           <button id="btn-viewers-menu" style="display:none;" onclick="openViewersModal(); closeAdminMenu()">👁 Достъп за преглед</button>
@@ -463,7 +481,7 @@
       </div>
       <span class="viewer-badge" id="viewer-badge" style="display:none;"></span>
       <span id="role-indicator" style="display:none;"></span>
-      <button class="logout-btn" id="btn-logout" style="display:none;" onclick="doLogout()">Изход</button>
+      <button class="logout-btn" id="btn-logout" style="display:none;" onclick="doLogout()" aria-label="Изход" title="Изход"><svg class="logout-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg><span class="logout-text">Изход</span></button>
     </div>
   </div>
   <div class="header-bottom"></div>
@@ -1057,7 +1075,8 @@ function applyRoleUI() {
   document.body.classList.toggle('is-viewer', isViewer);
   const vb = document.getElementById('viewer-badge');
   if (vb) {
-    vb.textContent = 'Преглед — ' + (viewerDir.split(' ')[0] || '');
+    // На телефон се вижда само „Преглед“; направлението е в подсказката и на компютър
+    vb.innerHTML = 'Преглед<span class="vb-dir"> — ' + escapeHtml(viewerDir.split(' ')[0] || '') + '</span>';
     vb.title = 'Само преглед: ' + viewerDir;
     vb.style.display = isViewer ? 'inline-flex' : 'none';
   }
@@ -1083,7 +1102,7 @@ function applyRoleUI() {
   const bell = document.getElementById('notif-bell');
   if (bell) bell.style.display = isAdmin ? 'inline-flex' : 'none';
   // Logout
-  document.getElementById('btn-logout').style.display = 'inline-block';
+  document.getElementById('btn-logout').style.display = 'inline-flex';
   // Dashboard
   const dash = document.getElementById('dashboard-section');
   if (dash) dash.style.display = 'block';
