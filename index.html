@@ -348,6 +348,11 @@
   .hist-z { max-width: 220px; white-space: pre-line; }
 
   /* ===== ТЕЛЕФОН (под 768px) ===== */
+/* Много тесни телефони: по-малки разстояния в хедъра (по-силни селектори, затова са преди блока за 768px) */
+@media (max-width: 360px) {
+  .header .header-nav { gap: 4px; }
+  .header-nav .hdr-btn { padding: 0 8px; }
+}
 @media (max-width: 768px) {
   body { font-size: 15px; }
   .main { padding: 12px; }
@@ -372,6 +377,8 @@
   .admin-dropdown-btn { width: 44px; height: 40px; justify-content: center; padding: 0; font-size: 18px; }
   .admin-dropdown-btn .adm-text { display: none; }
   #role-indicator { display: none !important; } /* инициалите служат за подсказка с мишка; на телефон няма такава */
+  .viewer-badge .vb-dir { display: none; }
+  .viewer-badge { padding: 5px 10px; font-size: 12.5px; }
   .user-avatar { width: 32px; height: 32px; }
 
   
@@ -1068,7 +1075,8 @@ function applyRoleUI() {
   document.body.classList.toggle('is-viewer', isViewer);
   const vb = document.getElementById('viewer-badge');
   if (vb) {
-    vb.textContent = 'Преглед — ' + (viewerDir.split(' ')[0] || '');
+    // На телефон се вижда само „Преглед“; направлението е в подсказката и на компютър
+    vb.innerHTML = 'Преглед<span class="vb-dir"> — ' + escapeHtml(viewerDir.split(' ')[0] || '') + '</span>';
     vb.title = 'Само преглед: ' + viewerDir;
     vb.style.display = isViewer ? 'inline-flex' : 'none';
   }
