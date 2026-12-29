@@ -130,6 +130,7 @@
   .btn-save { color: #fff; border: none; cursor: pointer; font-weight: 600; font-family: 'Outfit', Arial, sans-serif; background: linear-gradient(135deg, #0284c7, #0369a1); box-shadow: 0 2px 8px rgba(2,132,199,0.3); border-radius: 10px; font-size: 14.5px; padding: 10px 24px; }
   .btn-save:hover { background: linear-gradient(135deg, #0369a1, #075985); }
   .btn-save.red { background: #C0392B; box-shadow: 0 2px 6px rgba(192,57,43,0.2); }
+  .btn-save:disabled { opacity: 0.6; cursor: wait; }
   .btn-save.red:hover { background: #a93226; }
   .btn-save.green { background: #16A34A; box-shadow: 0 2px 6px rgba(22,163,74,0.2); }
   .btn-save.green:hover { background: #15803d; }
@@ -666,7 +667,7 @@
     </div>
     <div class="modal-footer">
       <button class="btn-cancel" onclick="closeModal('modal-otchisli')">Отказ</button>
-      <button class="btn-save red" onclick="submitOtchislyavane()">Отчисли машината</button>
+      <button class="btn-save red" id="o-btn-save" onclick="submitOtchislyavane()">Отчисли машината</button>
     </div>
   </div>
 </div>
@@ -1815,7 +1816,10 @@ function openOtchisli(id, ime, kod) {
   document.getElementById('modal-otchisli').classList.add('open');
 }
 
+let otchisliBusy = false; // пази от многократно натискане на „Отчисли машината“
+
 async function submitOtchislyavane() {
+  if (otchisliBusy) return;
   const data = document.getElementById('o-data').value;
   let predal = document.getElementById('o-predal').value;
   const sluzhitel = document.getElementById('o-sluzhitel').value;
@@ -1826,6 +1830,10 @@ async function submitOtchislyavane() {
   if (!predalOk) { showToast('Въведете име и фамилия на предаващия!', true); return; }
   predal = predalOk;
   if (currentOtchisliId == null) { showToast('Грешка: липсва ID на машината!', true); return; }
+  const btn = document.getElementById('o-btn-save');
+  const origText = btn ? btn.textContent : '';
+  otchisliBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Записва се...'; }
   try {
     let billingDays = 0, suma = 0;
     // Без заредена история на цените не изчисляваме сума (иначе ще излезе по старата цена)
@@ -1850,6 +1858,10 @@ async function submitOtchislyavane() {
     if (ok) { closeModal('modal-otchisli'); showToast('Машината е отчислена успешно!'); setTimeout(() => loadFromSharePoint(), 4000); }
     else { showToast('Грешка ' + status + ' при отчисляване! Виж конзолата.', true); }
   } catch(e) { console.error('[OTCHISLI] error:', e); showToast('Грешка при връзка: ' + e.message, true); }
+  finally {
+    otchisliBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = origText; }
+  }
 }
 
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
