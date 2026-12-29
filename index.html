@@ -1187,15 +1187,23 @@ function applyViewerScope() {
     : CATALOG_ALL.slice();
 }
 
+// Машини без категория се филтрират с отделна стойност (празната значи „всички“)
+const NO_CAT = '__none__';
+const NO_CAT_LABEL = 'Без категория';
+const katKey = m => (m.kat && String(m.kat).trim()) ? m.kat : NO_CAT;
+const katLabel = k => k === NO_CAT ? NO_CAT_LABEL : k;
+
 function refreshKategoriiFromMachines() {
-  const cats = Array.from(new Set(MACHINES.map(m => m.kat).filter(Boolean))).sort();
+  const cats = Array.from(new Set(MACHINES.map(m => m.kat).filter(k => k && String(k).trim()))).sort();
+  const hasBlank = MACHINES.some(m => katKey(m) === NO_CAT);
   ['filter-cat', 'z-filter-kat'].forEach(id => {
     const sel = document.getElementById(id);
     if (!sel) return;
     const prev = sel.value;
     sel.innerHTML = '<option value="">-- Всички --</option>';
     cats.forEach(c => { const o = document.createElement('option'); o.value = c; o.textContent = c; sel.appendChild(o); });
-    if (prev && cats.includes(prev)) sel.value = prev;
+    if (hasBlank && id === 'filter-cat') { const o = document.createElement('option'); o.value = NO_CAT; o.textContent = NO_CAT_LABEL; sel.appendChild(o); }
+    if (prev && (cats.includes(prev) || (prev === NO_CAT && hasBlank))) sel.value = prev;
   });
 }
 
@@ -1434,10 +1442,11 @@ function onMachinaSelect() {
 // ===== ТЕЛЕФОН: категории като бутони и панел с филтри =====
 // Брой машини и заети по категория (за картите на компютър и чиповете на телефон)
 function katCounts() {
-  const byKat = {};
+  const byKat = Object.create(null); // без наследени ключове (напр. „constructor“)
   let busyAll = 0;
   MACHINES.forEach(m => {
-    const k = byKat[m.kat] || (byKat[m.kat] = { total: 0, busy: 0 });
+    const key = katKey(m);
+    const k = byKat[key] || (byKat[key] = { total: 0, busy: 0 });
     k.total++;
     if (spMap[m.kod]) { k.busy++; busyAll++; }
   });
@@ -1452,8 +1461,8 @@ function renderMobileChips() {
   const { byKat, busyAll, totalAll } = katCounts();
   const prevScroll = box.scrollLeft;
   let html = '<button type="button" class="chip' + (active === '' ? ' active' : '') + '" data-cat="" onclick="setCatChip(this.dataset.cat)">Всички ' + busyAll + '/' + totalAll + '</button>';
-  Object.keys(byKat).sort().forEach(c => {
-    html += '<button type="button" class="chip' + (active === c ? ' active' : '') + '" data-cat="' + escapeHtml(c) + '" onclick="setCatChip(this.dataset.cat)">' + escapeHtml(c) + ' ' + byKat[c].busy + '/' + byKat[c].total + '</button>';
+  Object.keys(byKat).sort((a, b) => katLabel(a).localeCompare(katLabel(b), 'bg')).forEach(c => {
+    html += '<button type="button" class="chip' + (active === c ? ' active' : '') + '" data-cat="' + escapeHtml(c) + '" onclick="setCatChip(this.dataset.cat)">' + escapeHtml(katLabel(c)) + ' ' + byKat[c].busy + '/' + byKat[c].total + '</button>';
   });
   box.innerHTML = html;
   box.scrollLeft = prevScroll;
@@ -1479,8 +1488,8 @@ function renderKatGrid() {
   };
   let html = card('', 'Всички категории', busyAll, totalAll);
   Object.keys(byKat)
-    .sort((a, b) => byKat[b].busy - byKat[a].busy || a.localeCompare(b, 'bg'))
-    .forEach(c => { html += card(c, c, byKat[c].busy, byKat[c].total); });
+    .sort((a, b) => byKat[b].busy - byKat[a].busy || katLabel(a).localeCompare(katLabel(b), 'bg'))
+    .forEach(c => { html += card(c, katLabel(c), byKat[c].busy, byKat[c].total); });
   box.innerHTML = html;
 }
 
@@ -1555,7 +1564,7 @@ function renderTable() {
     const hay = (m.kod + ' ' + m.ime + ' ' + getMachineDN(m) + ' ' +
       (spItem ? (f(spItem,'priel') || '') + ' ' + (f(spItem,'mesto') || '') : '')).toLowerCase();
     return (!q || hay.includes(q)) &&
-           (!cat || m.kat === cat) &&
+           (!cat || katKey(m) === cat) &&
            (!dir || currentRole === 'viewer' || spDir === dir);
   });
   const nBusy = base.filter(m => spMap[m.kod]).length;
