@@ -238,6 +238,53 @@
   .report-table tr.report-group-total { font-weight: 700; background: #e0f2fe; border-bottom: 2px solid var(--rc-primary); }
   .report-table tr.report-grand-total { color: #fff; font-weight: 700; font-size: 13.5px; background: #1a3a8f; }
   .report-table tr.report-grand-total td { border-bottom: none; }
+  /* Справка, групиран вид: направление → категория → машини */
+  .rg-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 10px; }
+  .rg-card { border: 1px solid #e0f2fe; border-radius: 12px; padding: 10px 14px; background: #f8fbff; }
+  .rg-card .rg-c-name { font-size: 13px; font-weight: 600; color: #334155; }
+  .rg-card .rg-c-sum { font-size: 21px; font-weight: 700; margin-top: 2px; color: #0f172a; }
+  .rg-card .rg-c-sub { font-size: 12.5px; color: #475569; }
+  .rg-card.rg-total { background: #0369a1; border-color: #0369a1; }
+  .rg-card.rg-total .rg-c-name, .rg-card.rg-total .rg-c-sum { color: #fff; }
+  .rg-card.rg-total .rg-c-sub { color: #e0f2fe; }
+  .rg-meta { font-size: 13px; color: #475569; margin-bottom: 4px; }
+  .rg-dir { margin: 16px 0 8px; padding: 9px 12px; border-radius: 9px; background: #1a3a8f; color: #fff; font-size: 15px; font-weight: 600; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .rg-dir:first-child { margin-top: 0; }
+  .rg-dir span { font-weight: 500; color: #dbeafe; }
+  .rg-kat { margin: 12px 0 6px; font-size: 14px; font-weight: 700; color: #0369a1; }
+  .rg-scroll { overflow-x: auto; }
+  .rg-table { width: 100%; min-width: 640px; border-collapse: separate; border-spacing: 0; border: 1px solid #e0f2fe; border-radius: 10px; overflow: hidden; table-layout: fixed; }
+  .rg-table th, .rg-table td { padding: 7px 10px; font-size: 13.5px; text-align: left; vertical-align: top; border-bottom: 1px solid #f1f5f9; overflow-wrap: anywhere; }
+  .rg-table thead th { background: #f0f9ff; color: #475569; font-size: 11px; letter-spacing: 0.4px; text-transform: uppercase; font-weight: 600; border-bottom: 1px solid #e0f2fe; }
+  .rg-table tbody tr:last-child td, .rg-table tbody tr:last-child th { border-bottom: none; }
+  .rg-table th { white-space: normal; }
+  .rg-table tbody td, .rg-table tbody th { background: #fff; }
+  .rg-table tbody th { font-weight: 600; font-size: 14px; text-transform: none; letter-spacing: 0; color: #0f172a; background: #fff; }
+  .rg-table tfoot th { text-transform: none; letter-spacing: 0; color: #0f172a; }
+  .rg-table tfoot td, .rg-table tfoot th { background: #f0f9ff; border-top: 1.5px solid #bae6fd; border-bottom: none; font-size: 13px; font-weight: 700; }
+  .rg-table .rg-n { text-align: right; white-space: nowrap; }
+  .rg-table .rg-sub { display: block; font-size: 12px; font-weight: 400; color: #64748b; }
+  .rg-table tfoot .rg-muted { color: #475569; font-weight: 500; }
+  #rep-grand { position: sticky; bottom: 0; margin: 14px 0 0; padding: 12px 18px; border-radius: 10px; box-shadow: 0 -4px 14px rgba(13,31,82,0.18); background: #0d1f52; color: #fff; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 15px; z-index: 2; }
+  #rep-grand:empty { display: none; }
+  @media (max-width: 600px) {
+    /* Телефон: всеки ред става карта – машина, после приел/обект, после период · дни × цена = стойност */
+    .rg-table { min-width: 0; table-layout: auto; }
+    .rg-table thead { display: none; }
+    .rg-table, .rg-table tbody, .rg-table tfoot { display: block; }
+    .rg-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 2px 10px; padding: 9px 12px; border-bottom: 1px solid #f1f5f9; background: #fff; }
+    .rg-table tbody tr:last-child { border-bottom: none; }
+    .rg-table th, .rg-table td { display: block; padding: 0; border: none !important; background: transparent !important; }
+    .rg-table tbody th, .rg-table tbody td:nth-child(2) { grid-column: 1 / -1; }
+    .rg-table tbody td:nth-child(2) { margin-bottom: 4px; }
+    .rg-table tbody td:nth-child(3) { color: #475569; }
+    .rg-table td:nth-child(4)::after { content: " дни"; }
+    .rg-table tbody td:nth-child(5)::before { content: "× "; color: #64748b; }
+    .rg-table tbody td:nth-child(6)::before { content: "= "; color: #64748b; font-weight: 400; }
+    .rg-table tfoot tr { grid-template-columns: minmax(0, 1fr) auto auto; background: #f0f9ff; border-top: 1.5px solid #bae6fd; }
+    .rg-table tfoot td:empty, .rg-table tfoot .rg-muted { display: none; }
+  }
+  #rep-grand b { font-size: 18px; }
   @media print {
     body * { visibility: hidden; }
     #modal-report, #modal-report * { visibility: visible; }
@@ -245,6 +292,18 @@
     .modal-footer, #rep-btn-excel, #rep-btn-pdf, .form-grid, #modal-report .btn-save { display: none !important; }
     @page { size: A4 landscape; margin: 10mm; }
     #modal-report .report-table { font-size: 9pt; }
+    html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+    #modal-report { position: absolute !important; top: 0; left: 0; right: auto; bottom: auto; display: block !important; width: 100% !important; height: auto !important; padding: 0 !important; background: none !important; backdrop-filter: none !important; overflow: visible !important; }
+    #modal-report .modal { width: 100% !important; max-width: none !important; max-height: none !important; overflow: visible !important; box-shadow: none !important; border-radius: 0 !important; transform: none !important; animation: none !important; }
+    #modal-report .modal-header { border-radius: 0 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    #modal-report .modal-close { display: none !important; }
+    #modal-report .modal-body { max-height: none !important; overflow: visible !important; padding: 10px 0 0 !important; }
+    #modal-report .rg-table { min-width: 0; }
+    #modal-report .rg-table th, #modal-report .rg-table td { font-size: 9pt; padding: 4px 6px; }
+    #modal-report .rg-table tr, #modal-report .rg-dir, #modal-report .rg-kat { break-inside: avoid; }
+    #modal-report .rg-dir, #modal-report .rg-kat { break-after: avoid; }
+    #modal-report .rg-dir, #rep-grand, #modal-report .rg-card.rg-total { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    #rep-grand { position: static; margin: 12px 0 0; box-shadow: none; }
   }
 
   /* ===== ДОПЪЛНИТЕЛНИ ЕЛЕМЕНТИ НА ТЕМАТА ===== */
@@ -444,6 +503,8 @@
   .modal-header { border-radius: 0 !important; padding: 14px 16px; }
   .modal-body { max-height: none !important; padding: 16px; }
   .modal-footer { position: sticky; bottom: 0; border-radius: 0 !important; padding: 12px 16px; }
+  #rep-grand { bottom: 69px; } /* над залепения долен ред с бутоните */
+  #modal-report .modal-body { overflow: visible !important; } /* на телефон превърта целият прозорец, иначе общият ред не залепва */
   .modal-footer .btn-save, .modal-footer .btn-cancel { flex: 1; }
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .form-group input, .form-group select, .form-group textarea { font-size: 16px !important; min-height: 44px; }
@@ -811,7 +872,8 @@
         <button class="btn-cancel" id="rep-btn-pdf" style="display:none;" onclick="exportReportPDF()">⬇ PDF</button>
       </div>
       <div id="rep-summary" style="margin-bottom:12px;"></div>
-      <div id="rep-table-wrap" style="overflow-x:auto;"></div>
+      <div id="rep-table-wrap"></div>
+      <div id="rep-grand"></div>
     </div>
     <div class="modal-footer">
       <button class="btn-cancel" onclick="closeModal('modal-report')">Затвори</button>
@@ -1155,7 +1217,7 @@ async function doLogout() {
   const fs = document.getElementById('filter-status');
   if (fs) fs.value = '';
   document.getElementById('table-container').innerHTML = '';
-  ['rep-summary', 'rep-table-wrap'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
+  ['rep-summary', 'rep-table-wrap', 'rep-grand'].forEach(id => { const el = document.getElementById(id); if (el) el.innerHTML = ''; });
   document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
   currentUserName = '';
   document.getElementById('role-indicator').style.display = 'none';
@@ -2442,6 +2504,7 @@ function openReportModal() {
   ['rep-priel', 'rep-predal', 'rep-mesto'].forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('rep-summary').innerHTML = '';
   document.getElementById('rep-table-wrap').innerHTML = '';
+  document.getElementById('rep-grand').innerHTML = '';
   document.getElementById('rep-btn-excel').style.display = 'none';
   document.getElementById('rep-btn-pdf').style.display = 'none';
   document.getElementById('modal-report').classList.add('open');
@@ -2585,6 +2648,9 @@ function generateReport() {
         predal: predalV || '—',
         periodStart: sg.start.toLocaleDateString('bg-BG'),
         periodEnd: sg.end.toLocaleDateString('bg-BG'),
+        dStart: sg.start,
+        dEnd: sg.end,
+        returned: !!dotVal,
         days: sg.days,
         cena: sg.cena,
         suma: Math.round(sg.days * sg.cena * 100) / 100
@@ -2620,60 +2686,96 @@ function reportActiveFilters() {
   return parts.length ? ' &nbsp;|&nbsp; ' + parts.join(' &nbsp;|&nbsp; ') : '';
 }
 
+// Кратък период за екрана: 01.12–29.12 (годината се показва само ако двете дати са в различни години)
+function reportShortPeriod(r) {
+  if (!(r.dStart instanceof Date) || !(r.dEnd instanceof Date)) return escapeHtml(r.periodStart + ' – ' + r.periodEnd);
+  const p = n => String(n).padStart(2, '0');
+  const sameY = r.dStart.getFullYear() === r.dEnd.getFullYear();
+  const fmt = d => p(d.getDate()) + '.' + p(d.getMonth() + 1) + (sameY ? '' : '.' + String(d.getFullYear()).slice(2));
+  return fmt(r.dStart) + '–' + fmt(r.dEnd);
+}
+
+function isoToBg(v) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ''); return m ? m[3] + '.' + m[2] + '.' + m[1] : (v || ''); }
+function reportMachinesWord(n) { return n + (n === 1 ? ' машина' : ' машини'); }
+function reportMoney(v) { return v.toLocaleString('bg-BG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
 function renderReportTable() {
   const wrap = document.getElementById('rep-table-wrap');
   const summary = document.getElementById('rep-summary');
+  const grand = document.getElementById('rep-grand');
   if (reportRows.length === 0) {
     wrap.innerHTML = '<div class="empty">Няма данни за избрания период и филтри.</div>';
     summary.innerHTML = '';
+    grand.innerHTML = '';
     document.getElementById('rep-btn-excel').style.display = 'none';
     document.getElementById('rep-btn-pdf').style.display = 'none';
     return;
   }
 
-  const groups = {};
+  // Направление → категория → редове
+  const dirs = {};
   reportRows.forEach(r => {
-    const key = r.dir + '|||' + r.kat;
-    if (!groups[key]) groups[key] = { dir: r.dir, kat: r.kat, rows: [], days: 0, suma: 0 };
-    groups[key].rows.push(r);
-    groups[key].days += r.days;
-    groups[key].suma += r.suma;
+    const d = dirs[r.dir] || (dirs[r.dir] = { name: r.dir, kats: {}, n: 0, days: 0, suma: 0 });
+    const k = d.kats[r.kat] || (d.kats[r.kat] = { name: r.kat, rows: [], days: 0, suma: 0 });
+    k.rows.push(r); k.days += r.days; k.suma += r.suma;
+    d.n++; d.days += r.days; d.suma += r.suma;
   });
+  const dirList = Object.values(dirs).sort((a, b) => a.name.localeCompare(b.name));
 
-  let grandDays = 0, grandSuma = 0, grandMachines = reportRows.length;
-  let html = '<table class="report-table"><thead><tr>' +
-    '<th>Направление</th><th>Категория</th><th>Машина</th><th>Код</th>' +
-    '<th>Приел</th><th>Местонахождение</th><th>Предал</th>' +
-    '<th>Период</th><th>Дни</th><th>Цена/ден (€)</th><th>Стойност (€)</th>' +
-    '</tr></thead><tbody>';
+  let grandDays = 0, grandSuma = 0;
+  const grandMachines = reportRows.length;
+  const head = '<thead><tr>' +
+    '<th scope="col" style="width:27%">Машина</th>' +
+    '<th scope="col" style="width:33%">Приел · Местонахождение / Предал</th>' +
+    '<th scope="col" style="width:12%">Период</th>' +
+    '<th scope="col" class="rg-n" style="width:7%">Дни</th>' +
+    '<th scope="col" class="rg-n" style="width:10%">Цена/ден</th>' +
+    '<th scope="col" class="rg-n" style="width:11%">Стойност €</th>' +
+    '</tr></thead>';
 
-  Object.values(groups).sort((a,b) => a.dir.localeCompare(b.dir) || a.kat.localeCompare(b.kat)).forEach(g => {
-    g.rows.forEach(r => {
-      html += '<tr><td>' + escapeHtml(r.dir) + '</td><td>' + escapeHtml(r.kat) + '</td>' +
-        '<td>' + escapeHtml(r.ime) + '</td><td>' + escapeHtml(r.kod) + '</td>' +
-        '<td>' + escapeHtml(r.priel) + '</td><td>' + escapeHtml(r.mesto) + '</td><td>' + escapeHtml(r.predal) + '</td>' +
-        '<td>' + r.periodStart + ' – ' + r.periodEnd + '</td>' +
-        '<td style="text-align:right;">' + r.days + '</td>' +
-        '<td style="text-align:right;">' + r.cena.toFixed(2) + '</td>' +
-        '<td style="text-align:right;font-weight:600;">' + r.suma.toFixed(2) + '</td></tr>';
+  let html = '';
+  dirList.forEach(d => {
+    html += '<h4 class="rg-dir">' + escapeHtml(d.name) +
+      '<span>' + reportMachinesWord(d.n) + ' · ' + d.days + ' дни · ' + reportMoney(d.suma) + ' €</span></h4>';
+    Object.values(d.kats).sort((a, b) => a.name.localeCompare(b.name)).forEach(k => {
+      html += '<h5 class="rg-kat">' + escapeHtml(k.name) + '</h5><div class="rg-scroll"><table class="rg-table">' + head + '<tbody>';
+      k.rows.forEach(r => {
+        const second = r.returned ? 'Предал: ' + escapeHtml(r.predal) : 'в употреба';
+        html += '<tr><th scope="row">' + escapeHtml(r.ime) + '<span class="rg-sub">Код ' + escapeHtml(r.kod) + '</span></th>' +
+          '<td>' + escapeHtml(r.priel) + ' · ' + escapeHtml(r.mesto) + '<span class="rg-sub">' + second + '</span></td>' +
+          '<td>' + reportShortPeriod(r) + '</td>' +
+          '<td class="rg-n">' + r.days + '</td>' +
+          '<td class="rg-n">' + reportMoney(r.cena) + '</td>' +
+          '<td class="rg-n" style="font-weight:600;">' + reportMoney(r.suma) + '</td></tr>';
+      });
+      html += '</tbody><tfoot><tr><th scope="row">Общо ' + escapeHtml(k.name) + '</th>' +
+        '<td class="rg-muted">' + reportMachinesWord(k.rows.length) + '</td><td></td>' +
+        '<td class="rg-n">' + k.days + '</td><td></td>' +
+        '<td class="rg-n">' + reportMoney(k.suma) + '</td></tr></tfoot></table></div>';
     });
-    html += '<tr class="report-group-total"><td colspan="8">Общо — ' + escapeHtml(g.dir) + ' / ' + escapeHtml(g.kat) +
-      ' (' + g.rows.length + ' машини)</td>' +
-      '<td style="text-align:right;">' + g.days + '</td><td></td>' +
-      '<td style="text-align:right;">' + g.suma.toFixed(2) + '</td></tr>';
-    grandDays += g.days; grandSuma += g.suma;
+    grandDays += d.days; grandSuma += d.suma;
   });
-
-  html += '<tr class="report-grand-total"><td colspan="8">ОБЩО ЗА ПЕРИОДА (' + grandMachines + ' машини)</td>' +
-    '<td style="text-align:right;">' + grandDays + '</td><td></td>' +
-    '<td style="text-align:right;">' + grandSuma.toFixed(2) + '</td></tr>';
-  html += '</tbody></table>';
-
   wrap.innerHTML = html;
-  summary.innerHTML = '<div class="import-summary" style="background:#f0f9ff;border-radius:8px;padding:10px 14px;font-size:13px;">' +
-    'Период: <b>' + document.getElementById('rep-start').value + ' – ' + document.getElementById('rep-end').value + '</b> &nbsp;|&nbsp; ' +
-    'Машини: <b>' + grandMachines + '</b> &nbsp;|&nbsp; Общо дни: <b>' + grandDays + '</b> &nbsp;|&nbsp; ' +
-    'Обща стойност: <b style="color:#0284c7;">' + grandSuma.toFixed(2) + ' €</b>' + reportActiveFilters() + '</div>';
+
+  // Карти по направления + обща карта
+  let cards = '<div class="rg-cards">';
+  dirList.forEach(d => {
+    cards += '<div class="rg-card"><div class="rg-c-name">' + escapeHtml(d.name) + '</div>' +
+      '<div class="rg-c-sum">' + reportMoney(d.suma) + ' €</div>' +
+      '<div class="rg-c-sub">' + reportMachinesWord(d.n) + ' · ' + d.days + ' дни</div></div>';
+  });
+  if (dirList.length > 1) {
+    cards += '<div class="rg-card rg-total"><div class="rg-c-name">Общо за периода</div>' +
+      '<div class="rg-c-sum">' + reportMoney(grandSuma) + ' €</div>' +
+      '<div class="rg-c-sub">' + reportMachinesWord(grandMachines) + ' · ' + grandDays + ' дни</div></div>';
+  }
+  cards += '</div>';
+  summary.innerHTML = cards + '<div class="rg-meta">Период: <b>' +
+    escapeHtml(isoToBg(document.getElementById('rep-start').value)) + ' – ' + escapeHtml(isoToBg(document.getElementById('rep-end').value)) + '</b>' +
+    reportActiveFilters() + '</div>';
+
+  grand.innerHTML = '<span style="font-weight:700;letter-spacing:0.4px;">ОБЩО ЗА ПЕРИОДА</span>' +
+    '<span>' + reportMachinesWord(grandMachines) + ' · ' + grandDays + ' дни · <b>' + reportMoney(grandSuma) + ' €</b></span>';
 
   document.getElementById('rep-btn-excel').style.display = 'inline-block';
   document.getElementById('rep-btn-pdf').style.display = 'inline-block';
