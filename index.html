@@ -270,6 +270,7 @@
   body.is-viewer #hdr-report, body.is-viewer .tbl-export-btn { display: inline-flex !important; }
   .viewer-badge { align-items: center; padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,0.18); border: 1px solid rgba(255,255,255,0.45); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; }
   body.is-viewer .hide-viewer { display: none !important; }
+  body.is-viewer .filters-toggle { display: none !important; } /* направлението е заключено */
   body.is-viewer #filter-dir:disabled { opacity: 0.75; cursor: not-allowed; }
   .hdr-btn { align-items: center; gap: 6px; height: 38px; padding: 0 14px; border-radius: 10px; font-size: 14px; font-weight: 500; cursor: pointer; background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.28); white-space: nowrap; }
   .hdr-btn:hover { background: rgba(255,255,255,0.22); }
@@ -1076,7 +1077,7 @@ function applyRoleUI() {
   const vb = document.getElementById('viewer-badge');
   if (vb) {
     // На телефон се вижда само „Преглед“; направлението е в подсказката и на компютър
-    vb.innerHTML = 'Преглед<span class="vb-dir"> — ' + escapeHtml(viewerDir.split(' ')[0] || '') + '</span>';
+    vb.innerHTML = 'Преглед<span class="vb-dir">&nbsp;— ' + escapeHtml(viewerDir.split(' ')[0] || '') + '</span>';
     vb.title = 'Само преглед: ' + viewerDir;
     vb.style.display = isViewer ? 'inline-flex' : 'none';
   }
