@@ -1139,8 +1139,8 @@ function applyRoleUI() {
   const vb = document.getElementById('viewer-badge');
   if (vb) {
     // На телефон се вижда само „Преглед“; направлението е в подсказката и на компютър
-    vb.innerHTML = 'Преглед<span class="vb-dir">&nbsp;— ' + escapeHtml(viewerDir.split(' ')[0] || '') + '</span>';
-    vb.title = 'Само преглед: ' + viewerDir;
+    vb.innerHTML = 'Преглед<span class="vb-dir">&nbsp;— ' + escapeHtml(dirNow(viewerDir).split(' ')[0] || '') + '</span>';
+    vb.title = 'Само преглед: ' + (viewerDir && DIR_RENAMES[viewerDir] ? viewerDir + ' / ' + DIR_RENAMES[viewerDir].name : (viewerDir || ''));
     vb.style.display = isViewer ? 'inline-flex' : 'none';
   }
   const fs = document.getElementById('filter-status');
@@ -1148,10 +1148,11 @@ function applyRoleUI() {
   const fd = document.getElementById('filter-dir');
   if (fd) {
     if (isViewer) {
-      if (!Array.from(fd.options).some(o => o.value === viewerDir)) {
-        const o = document.createElement('option'); o.value = viewerDir; o.textContent = viewerDir; fd.appendChild(o);
+      const vName = dirNow(viewerDir);
+      if (!Array.from(fd.options).some(o => o.value === vName)) {
+        const o = document.createElement('option'); o.value = vName; o.textContent = vName; fd.appendChild(o);
       }
-      fd.value = viewerDir;
+      fd.value = vName;
     }
     fd.disabled = isViewer;
   }
@@ -1328,6 +1329,21 @@ const NAPRAVLENIYA = [
   'Безизкопни технологии','Механизация и транспорт',
   'РаТек ООД','Строителство на сгради и съоръжения','ТЕСТ',
 ];
+
+// Смяна на името на направление от дадена дата. В SharePoint записите остават със старата стойност (ключ);
+// приложението показва новото име за дните от датата нататък (справката разделя реда на 01.11.2026).
+const DIR_RENAMES = {
+  'ВиК Строителство и поддръжка': { name: 'Райкомерс Сървисис ЕООД', from: '2026-11-01' }
+};
+function localIso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function dirNameAt(key, iso) { const r = DIR_RENAMES[key]; return (r && iso && String(iso).slice(0, 10) >= r.from) ? r.name : key; }
+function dirNow(key) { return key ? dirNameAt(key, localIso(new Date())) : key; }
+// За история: „стар → нов“, ако периодът пресича датата на смяната
+function dirSpan(key, fromIso, toIso) {
+  const a = dirNameAt(key, fromIso), b = dirNameAt(key, toIso);
+  return a === b ? b : a + ' → ' + b;
+}
+
 const SLUZHITELI = [
   'Атанас Валентинов Милчев','Васил Василев Палакарски',
   'Васил Яворов Палакарски','Венелин Александров Захариев',
@@ -1610,7 +1626,7 @@ function exportTableExcel() {
     data.push([
       String(m.kod), m.ime, m.kat, Number(m.cena) || 0, getMachineDN(m),
       it ? 'Заета' : 'Свободна', isNaN(pz) ? '' : pz,
-      it ? (f(it, 'dir') || '') : '', it ? (f(it, 'priel') || '') : '',
+      it ? (dirNow(f(it, 'dir')) || '') : '', it ? (f(it, 'priel') || '') : '',
       it ? (f(it, 'mesto') || '') : '', it ? formatDate(f(it, 'dz')) : ''
     ]);
   });
@@ -1642,9 +1658,9 @@ function renderTable() {
   // Първо всички филтри без статуса (за броячите на бутоните), после и статусът
   const base = MACHINES.filter(m => {
     const spItem = spMap[m.kod];
-    const spDir = spItem ? (f(spItem,'dir') || '') : '';
+    const spDir = spItem ? (dirNow(f(spItem,'dir')) || '') : '';
     const hay = (m.kod + ' ' + m.ime + ' ' + getMachineDN(m) + ' ' +
-      (spItem ? (f(spItem,'priel') || '') + ' ' + (f(spItem,'mesto') || '') : '')).toLowerCase();
+      (spItem ? (f(spItem,'priel') || '') + ' ' + (f(spItem,'mesto') || '') + ' ' + spDir : '')).toLowerCase();
     return (!q || hay.includes(q)) &&
            (!cat || katKey(m) === cat) &&
            (!dir || currentRole === 'viewer' || spDir === dir);
@@ -1693,7 +1709,7 @@ function renderTable() {
     const isBusy = !!spItem;
     const dn = getMachineDN(m);
     const wsDiff = /^\d+$/.test(dn) && dn !== m.kod;
-    const dir2 = spItem ? (f(spItem,'dir') || '—') : '—';
+    const dir2 = spItem ? (dirNow(f(spItem,'dir')) || '—') : '—';
     const priel = spItem ? (f(spItem,'priel') || '—') : '—';
     const mesto = spItem ? (f(spItem,'mesto') || '—') : '—';
     const dz = spItem ? formatDate(f(spItem,'dz')) : '—';
@@ -1799,7 +1815,7 @@ function openHistory(kod) {
     rows += '<tr>' +
       '<td>' + escapeHtml(formatDate(f(it, 'dz'))) + '</td>' +
       '<td>' + (end ? escapeHtml(formatDate(end)) : '<span class="st"><span class="st-dot busy"></span>при ползвател</span>') + '</td>' +
-      '<td>' + escapeHtml(f(it, 'dir') || '—') + '</td>' +
+      '<td>' + escapeHtml(f(it, 'dir') ? dirSpan(f(it, 'dir'), f(it, 'dz'), end || today) : '—') + '</td>' +
       '<td>' + escapeHtml(f(it, 'priel') || '—') + '</td>' +
       '<td>' + escapeHtml(getPredal(it) || '—') + '</td>' +
       '<td>' + escapeHtml(f(it, 'mesto') || '—') + '</td>' +
@@ -2489,12 +2505,18 @@ function openReportModal() {
   if (currentRole === 'viewer') {
     // Зрителят: направлението е заключено на неговото
     dirSel.innerHTML = '';
-    const o = document.createElement('option'); o.value = viewerDir; o.textContent = viewerDir; dirSel.appendChild(o);
+    // Сървърът вече е ограничил данните до направлението; тук само показваме името (старо и ново, ако има смяна)
+    const o = document.createElement('option'); o.value = '';
+    o.textContent = DIR_RENAMES[viewerDir] ? viewerDir + ' / ' + DIR_RENAMES[viewerDir].name : viewerDir;
+    dirSel.appendChild(o);
     dirSel.disabled = true;
   } else {
     dirSel.disabled = false;
     dirSel.innerHTML = '<option value="">-- Всички --</option>';
-    NAPRAVLENIYA.forEach(d => { const o = document.createElement('option'); o.textContent = d; dirSel.appendChild(o); });
+    NAPRAVLENIYA.forEach(d => {
+      const o = document.createElement('option'); o.textContent = d; dirSel.appendChild(o);
+      if (DIR_RENAMES[d]) { const o2 = document.createElement('option'); o2.textContent = DIR_RENAMES[d].name; dirSel.appendChild(o2); }
+    });
   }
   Array.from(new Set(MACHINES.map(m => m.kat).concat(spData.map(i => normalizeReportKat(f(i, 'kat'), f(i, 'ime'))).filter(k => k && k !== '—')))).sort().forEach(k => { const o = document.createElement('option'); o.textContent = k; katSel.appendChild(o); });
   const today = new Date();
@@ -2620,7 +2642,6 @@ function generateReport() {
     const kod = f(item, 'kod');
     if (!kod) return;
     const m = CATALOG_ALL.find(x => x.kod === kod) || { kod: kod, ime: String(f(item, 'ime') || kod), kat: normalizeReportKat(f(item, 'kat'), f(item, 'ime')), cena: parseFloat(f(item, 'cena')) || 0 };
-    if (dirFilter && currentRole !== 'viewer' && f(item, 'dir') !== dirFilter) return;
     if (katFilter && m.kat !== katFilter) return;
     const prielV  = cleanSpaces(f(item, 'priel'));
     const predalV = cleanSpaces(getPredal(item));
@@ -2636,10 +2657,22 @@ function generateReport() {
     if (overlap.days <= 0) return;
     const spCena = parseFloat(f(item, 'cena')) || m.cena || 0;
     // Един ред за всеки период с еднаква цена (напр. октомври по старата, ноември по новата)
-    const br = calcBillingBreakdown(kod, overlap.start.toISOString().split('T')[0], overlap.end.toISOString().split('T')[0], spCena);
+    // При смяна на името на направлението периодът се разделя на датата на смяната (напр. до 31.10 и от 01.11)
+    const dirKey = f(item, 'dir') || '—';
+    const oStart = overlap.start.toISOString().split('T')[0], oEnd = overlap.end.toISOString().split('T')[0];
+    const ranges = [];
+    const rn = DIR_RENAMES[dirKey];
+    if (rn && oStart < rn.from && oEnd >= rn.from) {
+      const dayBefore = new Date(rn.from + 'T00:00:00Z'); dayBefore.setUTCDate(dayBefore.getUTCDate() - 1);
+      ranges.push([oStart, dayBefore.toISOString().split('T')[0]], [rn.from, oEnd]);
+    } else ranges.push([oStart, oEnd]);
+    ranges.forEach(([rs, re]) => {
+    const dirName = dirNameAt(dirKey, rs);
+    if (dirFilter && dirName !== dirFilter) return;
+    const br = calcBillingBreakdown(kod, rs, re, spCena);
     br.segs.forEach(sg => {
       reportRows.push({
-        dir: f(item, 'dir') || '—',
+        dir: dirName,
         kat: m.kat,
         ime: m.ime,
         kod: m.kod,
@@ -2656,6 +2689,7 @@ function generateReport() {
         cena: sg.cena,
         suma: Math.round(sg.days * sg.cena * 100) / 100
       });
+    });
     });
   });
 
@@ -2682,7 +2716,13 @@ function reportTextMatch(value, query, isName) {
 function reportActiveFilters() {
   const parts = [];
   const add = (label, id) => { const v = cleanSpaces(document.getElementById(id).value); if (v) parts.push(label + ': <b>' + escapeHtml(v) + '</b>'); };
-  add('Направление', 'rep-dir'); add('Категория', 'rep-kat');
+  if (currentRole === 'viewer') {
+    // Стойността е празна (сървърът вече е ограничил данните), затова показваме текста на заключената опция
+    const sel = document.getElementById('rep-dir');
+    const t = sel && sel.options[sel.selectedIndex] ? cleanSpaces(sel.options[sel.selectedIndex].textContent) : '';
+    if (t) parts.push('Направление: <b>' + escapeHtml(t) + '</b>');
+  } else add('Направление', 'rep-dir');
+  add('Категория', 'rep-kat');
   add('Приел', 'rep-priel'); add('Предал', 'rep-predal'); add('Местонахождение', 'rep-mesto');
   return parts.length ? ' &nbsp;|&nbsp; ' + parts.join(' &nbsp;|&nbsp; ') : '';
 }
@@ -3025,8 +3065,13 @@ function calcBillingDays(startDateStr, endDateStr) {
   return total;
 }
 
-populateSelect('filter-dir', NAPRAVLENIYA);
-populateSelect('z-napravlenie', NAPRAVLENIYA);
+populateSelect('filter-dir', NAPRAVLENIYA.map(dirNow));
+// Формата показва текущото име, но записва ключа (стойността в SharePoint не се променя)
+(function () {
+  const sel = document.getElementById('z-napravlenie');
+  if (!sel) return;
+  NAPRAVLENIYA.forEach(k => { const o = document.createElement('option'); o.value = k; o.textContent = dirNow(k); sel.appendChild(o); });
+})();
 populateSelect('z-sluzhitel', SLUZHITELI);
 populateSelect('o-sluzhitel', SLUZHITELI);
 </script>
