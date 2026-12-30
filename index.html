@@ -1140,7 +1140,7 @@ function applyRoleUI() {
   if (vb) {
     // На телефон се вижда само „Преглед“; направлението е в подсказката и на компютър
     vb.innerHTML = 'Преглед<span class="vb-dir">&nbsp;— ' + escapeHtml(dirNow(viewerDir).split(' ')[0] || '') + '</span>';
-    vb.title = 'Само преглед: ' + viewerDir;
+    vb.title = 'Само преглед: ' + (viewerDir && DIR_RENAMES[viewerDir] ? viewerDir + ' / ' + DIR_RENAMES[viewerDir].name : (viewerDir || ''));
     vb.style.display = isViewer ? 'inline-flex' : 'none';
   }
   const fs = document.getElementById('filter-status');
@@ -1148,10 +1148,11 @@ function applyRoleUI() {
   const fd = document.getElementById('filter-dir');
   if (fd) {
     if (isViewer) {
-      if (!Array.from(fd.options).some(o => o.value === viewerDir)) {
-        const o = document.createElement('option'); o.value = viewerDir; o.textContent = viewerDir; fd.appendChild(o);
+      const vName = dirNow(viewerDir);
+      if (!Array.from(fd.options).some(o => o.value === vName)) {
+        const o = document.createElement('option'); o.value = vName; o.textContent = vName; fd.appendChild(o);
       }
-      fd.value = viewerDir;
+      fd.value = vName;
     }
     fd.disabled = isViewer;
   }
@@ -2715,7 +2716,13 @@ function reportTextMatch(value, query, isName) {
 function reportActiveFilters() {
   const parts = [];
   const add = (label, id) => { const v = cleanSpaces(document.getElementById(id).value); if (v) parts.push(label + ': <b>' + escapeHtml(v) + '</b>'); };
-  add('Направление', 'rep-dir'); add('Категория', 'rep-kat');
+  if (currentRole === 'viewer') {
+    // Стойността е празна (сървърът вече е ограничил данните), затова показваме текста на заключената опция
+    const sel = document.getElementById('rep-dir');
+    const t = sel && sel.options[sel.selectedIndex] ? cleanSpaces(sel.options[sel.selectedIndex].textContent) : '';
+    if (t) parts.push('Направление: <b>' + escapeHtml(t) + '</b>');
+  } else add('Направление', 'rep-dir');
+  add('Категория', 'rep-kat');
   add('Приел', 'rep-priel'); add('Предал', 'rep-predal'); add('Местонахождение', 'rep-mesto');
   return parts.length ? ' &nbsp;|&nbsp; ' + parts.join(' &nbsp;|&nbsp; ') : '';
 }
