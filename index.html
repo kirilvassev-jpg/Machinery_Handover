@@ -2648,6 +2648,7 @@ function generateReport() {
         predal: predalV || '—',
         periodStart: sg.start.toLocaleDateString('bg-BG'),
         periodEnd: sg.end.toLocaleDateString('bg-BG'),
+        aid: item.ID != null ? 'id:' + item.ID : 'k:' + kod + '|' + dz,
         dStart: sg.start,
         dEnd: sg.end,
         returned: !!dotVal,
@@ -2686,11 +2687,11 @@ function reportActiveFilters() {
   return parts.length ? ' &nbsp;|&nbsp; ' + parts.join(' &nbsp;|&nbsp; ') : '';
 }
 
-// Кратък период за екрана: 01.12–29.12 (годината се показва само ако двете дати са в различни години)
-function reportShortPeriod(r) {
+// Кратък период за екрана: 01.12–29.12; годината се показва, ако справката обхваща повече от една година
+function reportShortPeriod(r, multiYear) {
   if (!(r.dStart instanceof Date) || !(r.dEnd instanceof Date)) return escapeHtml(r.periodStart + ' – ' + r.periodEnd);
   const p = n => String(n).padStart(2, '0');
-  const sameY = r.dStart.getFullYear() === r.dEnd.getFullYear();
+  const sameY = !multiYear && r.dStart.getFullYear() === r.dEnd.getFullYear();
   const fmt = d => p(d.getDate()) + '.' + p(d.getMonth() + 1) + (sameY ? '' : '.' + String(d.getFullYear()).slice(2));
   return fmt(r.dStart) + '–' + fmt(r.dEnd);
 }
@@ -2713,17 +2714,27 @@ function renderReportTable() {
   }
 
   // Направление → категория → редове
-  const dirs = {};
+  // Map вместо обикновен обект: имена като "constructor" не пречат. Броят машини е по зачисляване (aid),
+  // защото при смяна на цената едно зачисляване дава няколко реда.
+  const dirs = new Map();
+  const allAids = new Set();
   reportRows.forEach(r => {
-    const d = dirs[r.dir] || (dirs[r.dir] = { name: r.dir, kats: {}, n: 0, days: 0, suma: 0 });
-    const k = d.kats[r.kat] || (d.kats[r.kat] = { name: r.kat, rows: [], days: 0, suma: 0 });
-    k.rows.push(r); k.days += r.days; k.suma += r.suma;
-    d.n++; d.days += r.days; d.suma += r.suma;
+    let d = dirs.get(r.dir);
+    if (!d) { d = { name: r.dir, kats: new Map(), aids: new Set(), days: 0, suma: 0 }; dirs.set(r.dir, d); }
+    let k = d.kats.get(r.kat);
+    if (!k) { k = { name: r.kat, rows: [], aids: new Set(), days: 0, suma: 0 }; d.kats.set(r.kat, k); }
+    k.rows.push(r); k.aids.add(r.aid); k.days += r.days; k.suma += r.suma;
+    d.aids.add(r.aid); d.days += r.days; d.suma += r.suma;
+    allAids.add(r.aid);
   });
-  const dirList = Object.values(dirs).sort((a, b) => a.name.localeCompare(b.name));
+  dirs.forEach(d => { d.n = d.aids.size; });
+  const dirList = [...dirs.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const sY = (document.getElementById('rep-start').value || '').slice(0, 4);
+  const eY = (document.getElementById('rep-end').value || '').slice(0, 4);
+  const multiYear = sY !== eY;
 
   let grandDays = 0, grandSuma = 0;
-  const grandMachines = reportRows.length;
+  const grandMachines = allAids.size;
   const head = '<thead><tr>' +
     '<th scope="col" style="width:27%">Машина</th>' +
     '<th scope="col" style="width:33%">Приел · Местонахождение / Предал</th>' +
@@ -2737,19 +2748,19 @@ function renderReportTable() {
   dirList.forEach(d => {
     html += '<h4 class="rg-dir">' + escapeHtml(d.name) +
       '<span>' + reportMachinesWord(d.n) + ' · ' + d.days + ' дни · ' + reportMoney(d.suma) + ' €</span></h4>';
-    Object.values(d.kats).sort((a, b) => a.name.localeCompare(b.name)).forEach(k => {
+    [...d.kats.values()].sort((a, b) => a.name.localeCompare(b.name)).forEach(k => {
       html += '<h5 class="rg-kat">' + escapeHtml(k.name) + '</h5><div class="rg-scroll"><table class="rg-table">' + head + '<tbody>';
       k.rows.forEach(r => {
         const second = r.returned ? 'Предал: ' + escapeHtml(r.predal) : 'в употреба';
         html += '<tr><th scope="row">' + escapeHtml(r.ime) + '<span class="rg-sub">Код ' + escapeHtml(r.kod) + '</span></th>' +
           '<td>' + escapeHtml(r.priel) + ' · ' + escapeHtml(r.mesto) + '<span class="rg-sub">' + second + '</span></td>' +
-          '<td>' + reportShortPeriod(r) + '</td>' +
+          '<td>' + reportShortPeriod(r, multiYear) + '</td>' +
           '<td class="rg-n">' + r.days + '</td>' +
           '<td class="rg-n">' + reportMoney(r.cena) + '</td>' +
           '<td class="rg-n" style="font-weight:600;">' + reportMoney(r.suma) + '</td></tr>';
       });
       html += '</tbody><tfoot><tr><th scope="row">Общо ' + escapeHtml(k.name) + '</th>' +
-        '<td class="rg-muted">' + reportMachinesWord(k.rows.length) + '</td><td></td>' +
+        '<td class="rg-muted">' + reportMachinesWord(k.aids.size) + '</td><td></td>' +
         '<td class="rg-n">' + k.days + '</td><td></td>' +
         '<td class="rg-n">' + reportMoney(k.suma) + '</td></tr></tfoot></table></div>';
     });
