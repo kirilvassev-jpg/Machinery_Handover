@@ -95,12 +95,23 @@ const normDir = (s: unknown) => {
   return String(v ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 };
 
+// Направление с ново име: зрителят на старото вижда и записите с новото (и обратно).
+// ВиК Строителство и поддръжка → Райкомерс Сървисис ЕООД от 01.11.2026.
+const DIR_GROUPS: string[][] = [
+  ["ВиК Строителство и поддръжка", "Райкомерс Сървисис ЕООД"],
+];
+function dirNames(dir: string): string[] {
+  const n = normDir(dir);
+  const g = DIR_GROUPS.find((names) => names.some((x) => normDir(x) === n));
+  return g ? g.slice() : [dir];
+}
+
 // Оставя само редовете от направлението на зрителя. Запазва формата на отговора на Flow.
 function filterRowsByDir(raw: string, dir: string): string | null {
   let data: any;
   try { data = JSON.parse(raw); } catch { return null; }
-  const want = normDir(dir);
-  const keep = (rows: any[]) => rows.filter((r) => r && normDir(r[SP_DIR_FIELD]) === want);
+  const want = new Set(dirNames(dir).map(normDir));
+  const keep = (rows: any[]) => rows.filter((r) => r && want.has(normDir(r[SP_DIR_FIELD])));
   if (Array.isArray(data)) return JSON.stringify(keep(data));
   if (data && Array.isArray(data.value)) return JSON.stringify({ ...data, value: keep(data.value) });
   if (data && Array.isArray(data.body)) return JSON.stringify({ ...data, body: keep(data.body) });
@@ -263,9 +274,9 @@ Deno.serve(async (req: Request) => {
   // Списък с потвържденията; зрителят вижда само своето направление
   if (action === "confirmations-list") {
     let q = db.from("machinery_confirmations")
-      .select("id, machine_kod, machine_name, recipient_name, direction, confirmed, confirmed_at, created_at")
+      .select("id, machine_kod, machine_name, recipient_name, direction, assignment_date, confirmed, confirmed_at, created_at")
       .order("created_at", { ascending: false });
-    if (viewerDir) q = q.eq("direction", viewerDir);
+    if (viewerDir) q = q.in("direction", dirNames(viewerDir));
     const { data, error } = await q;
     if (error) return json({ error: "Грешка при четене" }, 500);
     // id-то служи и като ключ за публичното потвърждение по линк → само администраторите го получават
