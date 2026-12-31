@@ -783,6 +783,7 @@
         <input type="text" id="confirmation-link" readonly>
         <button class="btn-save green" onclick="copyConfirmLink()" style="padding:8px 14px;white-space:nowrap;">📋 Копирай</button>
       </div>
+      <button type="button" class="btn-save green" id="btn-share-confirm" onclick="shareConfirmLink()" style="width:100%;margin-top:10px;padding:11px 14px;font-size:15px;">📤 Сподели</button>
       <p style="font-size:11px;color:#64748b;margin-top:10px;">Получателят отваря линка и потвърждава получаването.</p>
     </div>
     <div class="modal-footer">
@@ -1933,7 +1934,7 @@ async function submitZachislyavane() {
         });
         closeModal('modal-zachisli');
         showToast('Машината е зачислена успешно!');
-        showConfirmationShare(token, { ime: m ? m.ime : kod, priel, dir });
+        showConfirmationShare(token, { ime: m ? m.ime : kod, priel, dir, kod });
       } catch(confErr) {
         console.warn('[CONFIRM] Грешка при създаване на линк за потвърждение:', confErr);
         closeModal('modal-zachisli');
@@ -2107,14 +2108,56 @@ function showConfirmationShare(token, machineInfo) {
   document.getElementById('confirm-share-machine-info').innerHTML =
     '<strong>' + escapeHtml(machineInfo.ime) + '</strong><br>' +
     '<span style="color:#475569;">Получател: ' + escapeHtml(machineInfo.priel) + ' — ' + escapeHtml(machineInfo.dir) + '</span>';
+  // Готов текст за споделяне: машина (+ инв. №, ако е различен от името) и линкът
+  const m = machineInfo.kod ? CATALOG_ALL.find(x => x.kod === machineInfo.kod) : null;
+  const dn = m ? getMachineDN(m) : '';
+  confirmShareText = 'Моля, потвърдете получаването на ' + (machineInfo.ime || 'машината') +
+    (dn && /\d/.test(dn) && !String(machineInfo.ime || '').startsWith(dn) ? ' (Инв. ' + dn + ')' : '') + ':';
+  confirmShareUrl = url;
+  const btn = document.getElementById('btn-share-confirm');
+  if (btn) btn.textContent = navigator.share ? '📤 Сподели' : '📋 Копирай текста и линка';
   document.getElementById('modal-confirmation-share').classList.add('open');
 }
 
+let confirmShareText = '', confirmShareUrl = '';
+
+function copyText(txt, okMsg) {
+  const done = () => showToast(okMsg);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt) ? done() : showToast('Неуспешно копиране.', true));
+  }
+  return Promise.resolve(fallbackCopy(txt) ? done() : showToast('Неуспешно копиране.', true));
+}
+// За браузъри без достъп до клипборда (напр. стар Edge или страница без https)
+function fallbackCopy(txt) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = txt; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch (e) { return false; }
+}
+
 function copyConfirmLink() {
-  const link = document.getElementById('confirmation-link').value;
-  navigator.clipboard.writeText(link)
-    .then(() => showToast('Линкът е копиран!'))
-    .catch(() => showToast('Неуспешно копиране.', true));
+  copyText(document.getElementById('confirmation-link').value, 'Линкът е копиран!');
+}
+
+// „Сподели“: на телефон отваря менюто за споделяне (Viber, WhatsApp, SMS, имейл…),
+// на компютър копира готовия текст с линка
+async function shareConfirmLink() {
+  if (!confirmShareUrl) return;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Потвърждение за получена машина', text: confirmShareText, url: confirmShareUrl });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return; // потребителят затвори менюто
+      // друга грешка → копираме
+    }
+  }
+  copyText(confirmShareText + ' ' + confirmShareUrl, 'Текстът и линкът са копирани – поставете ги в съобщение или имейл.');
 }
 
 async function reshareConfirmation(kod) {
@@ -2122,6 +2165,7 @@ async function reshareConfirmation(kod) {
   if (!conf || !conf.id) { showToast('Няма активен линк за тази машина.', true); return; }
   showConfirmationShare(conf.id, {
     ime: conf.machine_name || kod,
+    kod,
     priel: conf.recipient_name || '—',
     dir: conf.direction || '—'
   });
