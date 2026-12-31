@@ -1231,6 +1231,7 @@ async function doLogout() {
   const dash = document.getElementById('dashboard-section');
   if (dash) dash.style.display = 'none';
   confirmationsMap = {};
+  confirmationsAll = [];
   document.getElementById('login-overlay').style.display = 'flex';
 }
 // --- END AUTH ---
@@ -1412,6 +1413,7 @@ function buildSpMap() {
     const kod = f(item, 'kod');
     if (kod) spMap[kod] = item;
   });
+  rebuildConfirmationsMap(); // потвържденията се отнасят към текущото зачисляване
 }
 
 function updateStats() {
@@ -2035,6 +2037,34 @@ function showToast(msg, err, ms) {
 
 // ===== CONFIRMATION SYSTEM =====
 let confirmationsMap = {};
+let confirmationsAll = [];   // всички потвърждения от сървъра; confirmationsMap = за текущото зачисляване
+
+// Потвърждението важи само за ТЕКУЩОТО зачисляване на машината (същата дата на зачисляване, ±36 ч заради
+// часовата зона). Старо потвърдено зачисляване не бива да маркира новото като потвърдено.
+function rebuildConfirmationsMap() {
+  const byKod = {};
+  confirmationsAll.forEach(c => { if (c && c.machine_kod != null) (byKod[c.machine_kod] = byKod[c.machine_kod] || []).push(c); });
+  const withDates = confirmationsAll.some(c => c && c.assignment_date);
+  const map = {};
+  Object.keys(byKod).forEach(kod => {
+    let rows = byKod[kod];
+    if (withDates) {
+      const it = spMap[kod];
+      if (!it) return; // машината е свободна → няма текущо зачисляване
+      const dz = new Date(f(it, 'dz'));
+      if (isNaN(dz)) return;
+      rows = rows.filter(c => c.assignment_date && Math.abs(new Date(c.assignment_date) - dz) <= 36 * 3600 * 1000);
+    }
+    // При няколко записа за едно зачисляване (напр. повторно натискане): потвърденият, иначе най-новият
+    let best = null;
+    rows.forEach(c => {
+      if (!best || (c.confirmed && !best.confirmed) ||
+          (!!c.confirmed === !!best.confirmed && new Date(c.created_at) > new Date(best.created_at))) best = c;
+    });
+    if (best) map[kod] = best;
+  });
+  confirmationsMap = map;
+}
 
 function escapeHtml(str) {
   if (str == null) return '';
@@ -2048,13 +2078,8 @@ async function loadConfirmations(gen) {
     if (myGen !== loadGen) return; // потребителят е излязъл междувременно
     if (!ok) { console.warn('[CONFIRM] Грешка при зареждане:', text); return; }
     const data = (JSON.parse(text) || {}).data;
-    confirmationsMap = {};
-    (data || []).forEach(c => {
-      const prev = confirmationsMap[c.machine_kod];
-      if (!prev || c.confirmed || new Date(c.created_at) > new Date(prev.created_at)) {
-        confirmationsMap[c.machine_kod] = c;
-      }
-    });
+    confirmationsAll = Array.isArray(data) ? data : [];
+    rebuildConfirmationsMap();
     updateNotifBell();
   } catch(e) { console.warn('[CONFIRM] Грешка:', e.message); }
 }
@@ -3069,7 +3094,7 @@ function calcBillingDays(startDateStr, endDateStr) {
 }
 
 populateSelect('filter-dir', NAPRAVLENIYA.map(dirNow));
-// Формата показва текущото име, но записва ключа (стойността в SharePoint не се променя)
+// Опцията пази стария ключ; при запис submitZachislyavane() избира името според датата на зачисляване
 (function () {
   const sel = document.getElementById('z-napravlenie');
   if (!sel) return;

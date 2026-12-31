@@ -274,7 +274,7 @@ Deno.serve(async (req: Request) => {
   // Списък с потвържденията; зрителят вижда само своето направление
   if (action === "confirmations-list") {
     let q = db.from("machinery_confirmations")
-      .select("id, machine_kod, machine_name, recipient_name, direction, confirmed, confirmed_at, created_at")
+      .select("id, machine_kod, machine_name, recipient_name, direction, assignment_date, confirmed, confirmed_at, created_at")
       .order("created_at", { ascending: false });
     if (viewerDir) q = q.in("direction", dirNames(viewerDir));
     const { data, error } = await q;
