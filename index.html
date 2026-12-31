@@ -1330,8 +1330,9 @@ const NAPRAVLENIYA = [
   'РаТек ООД','Строителство на сгради и съоръжения','ТЕСТ',
 ];
 
-// Смяна на името на направление от дадена дата. В SharePoint записите остават със старата стойност (ключ);
-// приложението показва новото име за дните от датата нататък (справката разделя реда на 01.11.2026).
+// Смяна на името на направление от дадена дата. Старите записи в SharePoint са със старото име (ключ),
+// новите зачисления от датата нататък се записват с новото. Приложението показва новото име за дните
+// от датата нататък (справката разделя реда на 01.11.2026).
 const DIR_RENAMES = {
   'ВиК Строителство и поддръжка': { name: 'Райкомерс Сървисис ЕООД', from: '2026-11-01' }
 };
@@ -1864,7 +1865,9 @@ function openZachisliForKod(kod) {
 async function submitZachislyavane() {
   const kod = document.getElementById('z-mashina').value;
   const data = document.getElementById('z-data').value;
-  const dir = document.getElementById('z-napravlenie').value;
+  // В SharePoint се записва името, валидно към датата на зачисляване (от 01.11.2026 – новото дружество)
+  const dirKey = document.getElementById('z-napravlenie').value;
+  const dir = dirKey ? dirNameAt(dirKey, data) : '';
   let priel = document.getElementById('z-priel').value;
   let mesto = document.getElementById('z-mesto').value;
   const sluzhitel = document.getElementById('z-sluzhitel').value;
