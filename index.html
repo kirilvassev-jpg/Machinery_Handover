@@ -516,6 +516,8 @@
 
 <script src="config.js"></script>
 <script src="msal-browser.min.js"></script>
+<!-- QR кодът се генерира локално (qrcode-generator 1.4.4, MIT), линкът не излиза към външен сайт -->
+<script src="vendor/qrcode-generator-1.4.4.js"></script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 
 </head>
@@ -2102,8 +2104,19 @@ async function createConfirmationRecord({ kod, ime, kat, cena, dir, priel, mesto
 
 function showConfirmationShare(token, machineInfo) {
   const url = window.location.origin + window.location.pathname + '?confirm=' + token;
-  const qrUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(url);
-  document.getElementById('qr-code-img').src = qrUrl;
+  // QR кодът се прави в браузъра: линкът за потвърждение не се изпраща до външен сайт
+  const qrImg = document.getElementById('qr-code-img');
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    qrImg.src = qr.createDataURL(6, 2);
+    qrImg.alt = 'QR код за потвърждение';
+  } catch (e) {
+    console.warn('[QR] Неуспешно генериране:', e && e.message);
+    qrImg.removeAttribute('src');
+    qrImg.alt = 'QR кодът не можа да се генерира – използвайте линка';
+  }
   document.getElementById('confirmation-link').value = url;
   document.getElementById('confirm-share-machine-info').innerHTML =
     '<strong>' + escapeHtml(machineInfo.ime) + '</strong><br>' +
@@ -2115,11 +2128,19 @@ function showConfirmationShare(token, machineInfo) {
     (dn && /\d/.test(dn) && !String(machineInfo.ime || '').startsWith(dn) ? ' (Инв. ' + dn + ')' : '') + ':';
   confirmShareUrl = url;
   const btn = document.getElementById('btn-share-confirm');
-  if (btn) btn.textContent = navigator.share ? '📤 Сподели' : '📋 Копирай текста и линка';
+  if (btn) btn.textContent = useNativeShare() ? '📤 Сподели' : '📋 Копирай текста и линка';
   document.getElementById('modal-confirmation-share').classList.add('open');
 }
 
 let confirmShareText = '', confirmShareUrl = '';
+
+// Менюто за споделяне само на телефон/таблет; на компютър копираме (Chrome/Safari на компютър също имат navigator.share)
+function useNativeShare() {
+  if (!navigator.share) return false;
+  if (navigator.userAgentData && typeof navigator.userAgentData.mobile === 'boolean') return navigator.userAgentData.mobile;
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+    (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent || '')); // iPad с „настолен“ режим
+}
 
 function copyText(txt, okMsg) {
   const done = () => showToast(okMsg);
@@ -2148,7 +2169,7 @@ function copyConfirmLink() {
 // на компютър копира готовия текст с линка
 async function shareConfirmLink() {
   if (!confirmShareUrl) return;
-  if (navigator.share) {
+  if (useNativeShare()) {
     try {
       await navigator.share({ title: 'Потвърждение за получена машина', text: confirmShareText, url: confirmShareUrl });
       return;
